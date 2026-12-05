@@ -34,6 +34,7 @@ TIME_MODEL = {
     "c0017_rtof3_esop": (8.581e-06, 1.32, 1.31),
 }
 SKIP_FACTOR = 1.5
+MAX_PROVER_MB = int(os.environ.get("QOPT_FAST_MAX_MB", "1500"))  # the exact prover is stopped above this resident size
 
 
 def predict_sec(name, gates, n):
@@ -66,9 +67,9 @@ def _exact_status(qc, c, names, ref, seconds):
     try:
         path = str(tmp / "ref.qc")
         qc.save_qc(path, names, ref)
-        r, _ = qc.call_contrib("verify", "prove", (qc.low_to_qasm(len(names), c), path, False, float(seconds)),
-                               seconds=float(seconds))
-        return r.get("status") if isinstance(r, dict) else None
+        r, why = qc.call_contrib("verify", "prove", (qc.low_to_qasm(len(names), c), path, False, float(seconds)),
+                                 seconds=float(seconds), grace=1.0, max_rss_mb=MAX_PROVER_MB)
+        return r.get("status") if isinstance(r, dict) else (None if why is None else "UNKNOWN: " + str(why)[:60])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

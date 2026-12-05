@@ -469,9 +469,10 @@ def _kill_tree(pid):
             pass
 
 
-def call_contrib(name, fn, args=(), kwargs=None, seconds=60.0, grace=None):
+def call_contrib(name, fn, args=(), kwargs=None, seconds=60.0, grace=None, max_rss_mb=None):
     """Run qoptct.<name>.<fn>(*args, **kwargs) in a child process, killed after seconds + grace
     (default grace: 5 s + 25 % of seconds, at most 30 s; covers interpreter start and imports).
+    max_rss_mb: kill the child and return (None, "memory limit ...") when its resident set grows above this.
     Returns (result, None) or (None, reason); never raises. Arguments and result must be JSON."""
     import tempfile
     if not contrib_available(name):
@@ -491,7 +492,30 @@ def call_contrib(name, fn, args=(), kwargs=None, seconds=60.0, grace=None):
                               str(tmp / "a.json"), str(tmp / "r.json")], env=env, cwd=tmp,
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
         try:
-            _, err = p.communicate(timeout=seconds + grace)
+            if max_rss_mb:
+                end = time.time() + seconds + grace
+                while True:
+                    try:
+                        _, err = p.communicate(timeout=min(0.2, max(0.01, end - time.time())))
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.time() >= end:
+                            raise
+                        try:
+                            rss = int(subprocess.run(["ps", "-o", "rss=", "-p", str(p.pid)], capture_output=True, text=True,
+                                                     timeout=5).stdout.strip() or 0)
+                        except Exception:  # noqa: BLE001
+                            rss = 0
+                        if rss > max_rss_mb * 1024:
+                            _kill_tree(p.pid)
+                            try:
+                                os.killpg(p.pid, signal.SIGKILL)
+                            except OSError:
+                                p.kill()
+                            p.wait()
+                            return None, f"memory limit ({rss // 1024} MB > {max_rss_mb} MB)"
+            else:
+                _, err = p.communicate(timeout=seconds + grace)
         except BaseException as e:  # time-out, or an enclosing limited() / Ctrl-C: never leave the child running
             if not isinstance(e, subprocess.TimeoutExpired):
                 _kill_tree(p.pid)
