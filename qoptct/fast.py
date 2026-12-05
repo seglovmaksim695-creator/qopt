@@ -47,7 +47,14 @@ def predict_sec(name, gates, n):
 SEARCH_SHARE = 0.85       # of the budget for the programs, the rest is for the proofs (0.1-0.3 s with ref_path up to 30 qubits)
 PATIENCE = int(os.environ.get("QOPT_FAST_PATIENCE", "0"))  # early stop after this many programs in a row with no gain; 0 = off (measured: on = -50% time on small circuits but +3.7% CX)
 MIN_START = 0.25          # do not start a program with less than this many seconds left
-CACHE_VERSION = 1
+CACHE_VERSION = 2
+# work-budget mode (default): the budget is counted in model seconds (TIME_MODEL), not by the clock, so the same input
+# gives the same output whatever the load of the machine.  The wall-clock caps below are only emergency caps; if one fires
+# the report says reproducible: false.
+WORK_CAP_FACTOR = float(os.environ.get("QOPT_FAST_CAP_FACTOR", "6"))  # emergency wall cap = this x search budget
+PROOF_WORK_SEC = float(os.environ.get("QOPT_FAST_PROOF_SEC", "40"))   # proof time per candidate in work mode
+FOLD_RATE = 8e-5          # model seconds per gate of the first folding pass (5.5 s on 66k gates, measured in work/S1)
+MIN_CHARGE = 0.1          # model seconds charged at least per program run
 
 
 def _cache_dir():
@@ -55,8 +62,8 @@ def _cache_dir():
     return d
 
 
-def _key(ref, n):
-    return hashlib.sha256(json.dumps([n, ref]).encode()).hexdigest()
+def _key(ref, n, clock=False):
+    return hashlib.sha256(json.dumps([n, ref, "clock" if clock else "work"]).encode()).hexdigest()
 
 
 def _exact_status(qc, c, names, ref, seconds, ref_path=None):
@@ -78,14 +85,11 @@ def _exact_status(qc, c, names, ref, seconds, ref_path=None):
 
 
 def prove_fast(qc, c, ref, names, deadline, ref_path=None):
-    """-> (True | False | None, how).  True only for a proof; False = refuted; None = no proof in the time."""
+    """-> (True | False | None, label).  True with label 'proved-exact' | 'proved-zx' (proofs) or 'checked-numeric'
+    (a numerical check: NOT a proof; qc.REQUIRE_PROOF makes the caller reject it).  False = refuted (label 'refuted');
+    None = no answer in the time."""
     n = len(names)
     left = lambda: deadline - time.time()
-    if n <= 10:  # full unitary, exact (same check as the default mode), milliseconds
-        try:
-            return (True, "Operator") if qc.prove(c, ref, n) else (False, "Operator: not equal")
-        except Exception as e:  # pragma: no cover
-            return None, f"Operator error {e!r}"[:80]
     import sys
     sys.path.insert(0, str(qc.ROOT)); sys.path.insert(0, str(qc.ROOT / "proto2"))
 
@@ -98,26 +102,32 @@ def prove_fast(qc, c, ref, names, deadline, ref_path=None):
             return False
 
     if n > EXACT_FIRST_MAX_QUBITS and pyzx(4.0):  # measured: the exact prover needs ~10 s at 66 qubits, PyZX 3 s (when it succeeds)
-        return True, "PyZX"
+        return True, "proved-zx"
     st = _exact_status(qc, c, names, ref, max(1.0, left()), ref_path)
     if st == "PROVED":
-        return True, "qoptct.verify path-sum"
+        return True, "proved-exact"
     if st == "REFUTED":
-        return False, "qoptct.verify REFUTED"
+        return False, "refuted"
+    if n <= 10:  # full unitary compared with a floating tolerance (milliseconds); a check, not a proof
+        try:
+            eq = bool(qc.prove_how(c, ref, n, names, ref_path, 0.0)[0])  # seconds=0: no second call of the exact prover
+        except Exception:  # pragma: no cover
+            return None, "Operator error"
+        return (True, "checked-numeric") if eq else (False, "refuted")
     # older checks of the default mode, only as far as the time allows
     if n <= EXACT_FIRST_MAX_QUBITS and pyzx(5.0):
-        return True, "PyZX"
+        return True, "proved-zx"
     if n <= 26 and 9e-9 * (len(c) + len(ref)) * 2 ** n < left():
         from verify import numeric_equal
         try:
-            return (True, "numeric (2 random states)") if qc.limited(max(0.2, left()), numeric_equal, c, ref, n) \
-                else (False, "numeric: not equal")
+            return (True, "checked-numeric") if qc.limited(max(0.2, left()), numeric_equal, c, ref, n) \
+                else (False, "refuted")
         except qc._TO:
             pass
     return None, "no proof in the time budget"
 
 
-def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None, ref_path=None):
+def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None, ref_path=None, clock=False):
     """-> (ref, best, how).  `how` is None if nothing better than the input was proven (best is then ref)."""
     import sys
     sys.path.insert(0, str(qc.EV))
@@ -127,32 +137,39 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None, ref_path
     t0 = time.time(); deadline = t0 + budget
     n = len(names)
     ref = evo_lib.lower_std(hl)
-    info.update(mode="fast", budget=budget, programs=[])
-    ck = _key(ref, n)
+    info.update(mode="fast", budget=budget, programs=[], budget_unit="clock seconds" if clock else "work (model) seconds",
+                reproducible=not clock)
+    ck = _key(ref, n, clock)
     cf = _cache_dir() / (ck + ".json")
     if use_cache and cf.exists():
         try:
             d = json.loads(cf.read_text())
             c = [(g, tuple(q)) for g, q in d["circuit"]]
             if d.get("v") == CACHE_VERSION and d.get("budget", 0) >= 0.9 * budget and evo_lib.key(c) <= evo_lib.key(ref):
-                ok, how = prove_fast(qc, c, ref, names, max(deadline, time.time() + 5), ref_path)
-                if ok is True:
+                ok, how = prove_fast(qc, c, ref, names, max(deadline, time.time() + 5) if clock else time.time() + PROOF_WORK_SEC, ref_path)
+                if ok is True and qc.REQUIRE_PROOF and not qc.is_proof(how):
+                    info["cache"] = f"hit ignored ({how}, --require-proof)"
+                elif ok is True:
                     info["cache"] = "hit, proven again: " + how
+                    info["verification"] = how
                     return ref, c, d["how"] + "+cache"
                 info["cache"] = "hit ignored (" + how + ")"
         except Exception as e:  # a broken cache file is only ignored
             info["cache"] = f"ignored ({e!r})"[:80]
     cands = []
+    cap = lambda left: max(0.5, left) if clock else max(5.0, WORK_CAP_FACTOR * budget * SEARCH_SHARE)
+    units = budget * SEARCH_SHARE    # work mode: model seconds left for the search
     try:
-        cands.append(("input+fold", qc.limited(max(0.5, budget * SEARCH_SHARE), evo_lib.fold_cancel, ref, n)))
+        cands.append(("input+fold", qc.limited(cap(budget * SEARCH_SHARE), evo_lib.fold_cancel, ref, n)))
     except qc._TO:
-        info["fold"] = "timeout"
+        info["fold"] = "timeout"; info["reproducible"] = False
+    units -= FOLD_RATE * len(ref)
     search_end = t0 + budget * SEARCH_SHARE
     best_key, idle = (evo_lib.key(cands[0][1]) if cands else None), 0
     for nm in FAST_ORDER:
         if PATIENCE and idle >= PATIENCE:
             info["programs"].append((nm[6:], "not started (early stop)")); continue
-        left = search_end - time.time()
+        left = (search_end - time.time()) if clock else units
         if left < MIN_START:
             info["programs"].append((nm[6:], "not started (budget)")); continue
         pred = predict_sec(nm, len(ref), n)
@@ -161,7 +178,7 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None, ref_path
         ts = time.time()
         try:
             m = qc._mod(qc.EV / "programs" / f"{nm}.py")
-            c = qc.limited(left, lambda: evo_lib.fold_cancel(
+            c = qc.limited(cap(left), lambda: evo_lib.fold_cancel(
                 [(g, tuple(q)) for g, q in bench_hook.run_start(m, hl, n)], n))
             cands.append((nm[6:], c))
             k = evo_lib.key(c)
@@ -170,8 +187,12 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None, ref_path
             else:
                 idle += 1
             info["programs"].append((nm[6:], round(time.time() - ts, 2), evo_lib.cx(c), evo_lib.tcount(c)))
+            units -= max(pred, MIN_CHARGE)
         except qc._TO:
             info["programs"].append((nm[6:], f"cut at limit after {time.time() - ts:.1f} s"))
+            if not clock:
+                info["reproducible"] = False
+            units -= max(pred, MIN_CHARGE)
         except Exception as e:
             info["programs"].append((nm[6:], f"error {e!r}"[:60]))
     cands.sort(key=lambda x: evo_lib.key(x[1]))
@@ -179,6 +200,8 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None, ref_path
     seen = set()
     proof_deadline = max(deadline, time.time() + PROOF_EXTRA)  # a proven result is worth more than keeping the budget
     for name, c in cands:
+        if not clock:
+            proof_deadline = time.time() + PROOF_WORK_SEC
         k = evo_lib.key(c)
         if k in seen:
             continue
@@ -187,12 +210,18 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None, ref_path
             break  # nothing better than the input among the rest
         ok, how = prove_fast(qc, c, ref, names, proof_deadline, ref_path)
         info.setdefault("proofs", []).append((name, ok, how, round(time.time() - t0, 2)))
+        if ok is True and qc.REQUIRE_PROOF and not qc.is_proof(how):
+            info.setdefault("rejected", []).append(f"{name}: {how} (--require-proof)")
+            ok = None
         if ok is True:
             best_name, best = f"fast:{name}", c
+            info["verification"] = how
             break
         if len(info["proofs"]) >= 3:
             break
     info["seconds"] = round(time.time() - t0, 2)
+    if not best_name:
+        info["verification"] = "input-returned"
     if best_name and use_cache:
         try:
             cf.parent.mkdir(parents=True, exist_ok=True)

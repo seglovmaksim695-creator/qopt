@@ -193,23 +193,58 @@ def _mod(path):
     m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
 
 
-def prove(c, ref, n):
-    """True if equality is proven; otherwise False/None."""
+PROOF_LABELS = ("proved-exact", "proved-zx", "checked-numeric", "input-returned")
+
+
+def is_proof(label):
+    """True only for a real proof (proved-exact / proved-zx); checked-numeric is a numerical check, not a proof."""
+    return isinstance(label, str) and label.startswith("proved")
+
+
+def _weaker(a, b):
+    """The weaker of two verification labels (a result that went through two checks is only as strong as the weaker)."""
+    order = {"proved-exact": 3, "proved-zx": 2, "checked-numeric": 1, "input-returned": 0}
+    return a if order.get(a, 1) <= order.get(b, 1) else b
+
+
+def prove_how(c, ref, n, names=None, ref_path=None, seconds=None):
+    """-> (True | False | None, label).  label: 'proved-exact' (path-sum prover qoptct.verify, all inputs),
+    'proved-zx' (PyZX), 'checked-numeric' (full unitary compared with a floating tolerance for <= 10 qubits, or two
+    random states for <= 26 qubits: NOT a proof), 'refuted', or None when nothing could decide."""
     sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "proto2"))
     import bench_real as br
+    from . import fast as _fast
+    nm = names or [f"q{i}" for i in range(n)]
+    sec = float(PROVE_SEC if seconds is None else seconds)
+    st = _fast._exact_status(sys.modules[__name__], c, nm, ref, sec, ref_path)
+    if st == "PROVED":
+        return True, "proved-exact"
+    if st == "REFUTED":
+        return False, "refuted"
     if n <= 10:
         from qiskit.quantum_info import Operator
         import block_synth as bs
-        return bool(Operator(bs.to_qc(c, n)).equiv(Operator(bs.to_qc(ref, n))))
+        eq = bool(Operator(bs.to_qc(c, n)).equiv(Operator(bs.to_qc(ref, n))))
+        return eq, ("checked-numeric" if eq else "refuted")
     try:  # PyZX на больших схемах может идти часами — свой предел, потом численная проверка
         if limited(PYZX_SEC, lambda: br.ours_to_zx(c, n).verify_equality(br.ours_to_zx(ref, n))):
-            return True
+            return True, "proved-zx"
     except (Exception, _TO):
         pass
     if n <= 26:
         from verify import numeric_equal
-        return bool(numeric_equal(c, ref, n))
-    return None
+        eq = bool(numeric_equal(c, ref, n))
+        return eq, ("checked-numeric" if eq else "refuted")
+    return None, None
+
+
+def prove(c, ref, n, names=None, ref_path=None, seconds=None):
+    """True if equality is proven or (unless --require-proof / QOPT_REQUIRE_PROOF=1) numerically checked; otherwise
+    False/None.  The method is told by prove_how()."""
+    ok, label = prove_how(c, ref, n, names, ref_path, seconds)
+    if ok is True and REQUIRE_PROOF and not is_proof(label):
+        return None
+    return ok
 
 
 def bench_sha_ok(path, name):
@@ -237,14 +272,28 @@ def ours_file(path, f):
 
 
 def optimize(path, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None,
-             use_cache=True):
+             use_cache=True, clock=False, require_proof=False):
     names, hl = load_qc(path)
     return optimize_hl(names, hl, net, cxpass, budget, log, fast=fast, fast_sec=fast_sec, info=info, use_cache=use_cache,
-                       ref_path=path)
+                       ref_path=path, clock=clock, require_proof=require_proof)
 
 
 def optimize_hl(names, hl, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None,
-                use_cache=True, ref_path=None):
+                use_cache=True, ref_path=None, clock=False, require_proof=False):
+    """See _optimize_hl_run.  require_proof=True: a result is accepted only with a proof (info["verification"] is then
+    proved-exact or proved-zx); otherwise the input is returned.  info["verification"] always tells how the returned
+    circuit was checked: proved-exact | proved-zx | checked-numeric | input-returned."""
+    global REQUIRE_PROOF
+    old = REQUIRE_PROOF
+    REQUIRE_PROOF = bool(old or require_proof)
+    try:
+        return _optimize_hl_run(names, hl, net, cxpass, budget, log, fast, fast_sec, info, use_cache, ref_path, clock)
+    finally:
+        REQUIRE_PROOF = old
+
+
+def _optimize_hl_run(names, hl, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None,
+                     use_cache=True, ref_path=None, clock=False):
     """Same as optimize() for a Toffoli-level gate list (used by the Qiskit plugin).
     cxpass=True: also run the optional CX post-pass (qoptct.contrib.cxpass) on the proven result; its output is
     used only if (CX, T) drops, T does not grow and the equality is proven again (prove()).
@@ -253,17 +302,21 @@ def optimize_hl(names, hl, net=False, cxpass=False, budget=None, log=None, fast=
     ref_path: the .qc file the gate list came from (the exact prover is much faster on it than on a re-written lowered copy)."""
     if fast:
         from . import fast as _fast
-        ref, best, best_name = _fast.fast_unitary(sys.modules[__name__], names, hl, fast_sec, use_cache=use_cache, info=info, ref_path=ref_path)
+        ref, best, best_name = _fast.fast_unitary(sys.modules[__name__], names, hl, fast_sec, use_cache=use_cache, info=info,
+                                                  ref_path=ref_path, clock=clock)
         return names, ref, best, best_name
-    names, ref, best, best_name = _optimize_hl(names, hl, net, ref_path)
+    info = {} if info is None else info
+    names, ref, best, best_name = _optimize_hl(names, hl, net, ref_path, info)
+    if best_name is None:
+        info["verification"] = "input-returned"
     if cxpass and best_name:
-        c = cxpass_unitary(best, ref, len(names), budget or Budget(), log if log is not None else [])
+        c = cxpass_unitary(best, ref, len(names), budget or Budget(), log if log is not None else [], info=info)
         if c is not None:
             best, best_name = c, best_name + "+cxpass"
     return names, ref, best, best_name
 
 
-def _optimize_hl(names, hl, net=False, ref_path=None):
+def _optimize_hl(names, hl, net=False, ref_path=None, info=None):
     if net:
         require_torch()
     sys.path.insert(0, str(EV))
@@ -307,21 +360,21 @@ def _optimize_hl(names, hl, net=False, ref_path=None):
         sec = _within(PROVE_SEC)
         if sec is None:
             break
-        t0 = time.time()
-        ok = None
-        if n > 10:  # exact path-sum proof first (all basis inputs; 0.1-2 s where PyZX/numeric need up to minutes); see qoptct.fast
-            from . import fast as _fast
-            st = _fast._exact_status(sys.modules[__name__], c, names, ref, sec or PROVE_SEC, ref_path)
-            ok = True if st == "PROVED" else False if st == "REFUTED" else None
+        # exact path-sum proof first (all basis inputs; 0.1-2 s where PyZX/numeric need up to minutes), then PyZX,
+        # then a numerical check (labelled checked-numeric, accepted only without --require-proof)
         try:
-            if ok is None:
-                ok = limited(sec, prove, c, ref, n)
+            ok, label = limited(sec, prove_how, c, ref, n, names, ref_path, sec or PROVE_SEC)
         except _TO:
+            ok, label = None, None
+        if ok is True and REQUIRE_PROOF and not is_proof(label):
             ok = None
-        if ok is None:  # out of reach of PyZX / the numerical check (> 26 qubits or slow): exact path-sum prover
-            ok = _prove_unitary_exact(c, names, ref, None if sec == 0 else sec - (time.time() - t0))
+            if info is not None:
+                info.setdefault("rejected", []).append(f"{name}: {label} (--require-proof)")
         if ok is True:
-            best_name, best = name, c; break
+            best_name, best = name, c
+            if info is not None:
+                info["verification"] = label
+            break
     sec = _within(0)
     if net and best_name and sec is not None:
         os.environ.update(GCANCEL="1", RTOF="1", PORTFOLIO="1", MODEL3="models/rt_3_si2_3q.pt")
@@ -329,8 +382,12 @@ def _optimize_hl(names, hl, net=False, ref_path=None):
         br._init(str(ROOT / "models" / "mx_4_4q.pt"))
         try:
             r = limited(sec, br.job, ("q", n, best, False, 4))
-            if evo_lib.key(r[3]) < evo_lib.key(best) and limited(_within(PROVE_SEC) or 0.001, prove, r[3], ref, n) is True:
-                best_name, best = best_name + "+net", r[3]
+            if evo_lib.key(r[3]) < evo_lib.key(best):
+                ok2, lab2 = limited(_within(PROVE_SEC) or 0.001, prove_how, r[3], ref, n, names, ref_path, _within(PROVE_SEC) or 1)
+                if ok2 is True and not (REQUIRE_PROOF and not is_proof(lab2)):
+                    best_name, best = best_name + "+net", r[3]
+                    if info is not None:
+                        info["verification"] = _weaker(info.get("verification"), lab2)
         except _TO:
             pass
     return names, ref, best, best_name
@@ -1003,7 +1060,7 @@ def cxpass_qasm(text, path, clean, budget, log, better):
     return r if ok else None
 
 
-def cxpass_unitary(best, ref, n, budget, log, path=None):
+def cxpass_unitary(best, ref, n, budget, log, path=None, info=None):
     """CX post-pass on a unitary result; accepted only if (CX, T) drops, T does not grow and the equality is proven
     again (prove(), else the exact prover qoptct.verify). `path`: the input .qc (written from `ref` if not given),
     handed to the post-pass as its reference."""
@@ -1028,17 +1085,17 @@ def cxpass_unitary(best, ref, n, budget, log, path=None):
         c = evo_lib.lower_std(u[1])  # z -> s s, cz -> h cx h: the .qc writer and the prover know only h x s sdg t tdg cx
         if not (evo_lib.key(c) < evo_lib.key(best) and evo_lib.tcount(c) <= evo_lib.tcount(best)):
             log.append("cxpass: no improvement"); return None
+        ps = float(min(PROVE_SEC, max(1.0, time_left())))
         try:
-            ok = limited(PROVE_SEC, prove, c, ref, n)
+            ok, label = limited(PROVE_SEC, prove_how, c, ref, n, [f"q{i}" for i in range(n)], path, ps)
         except _TO:
+            ok, label = None, None
+        if ok is True and REQUIRE_PROOF and not is_proof(label):
             ok = None
-        how = "proven"
-        if ok is not True and contrib_available("verify"):
-            ps = float(min(PROVE_SEC, max(1.0, time_left())))
-            pr, _ = call_contrib("verify", "prove", (low_to_qasm(n, c), path, False, ps), seconds=ps)
-            ok = isinstance(pr, dict) and pr.get("status") == "PROVED"
-            how = f"qoptct.verify: {pr.get('status') if isinstance(pr, dict) else 'error'}"
+        how = label or "no answer"
         log.append(f"cxpass: CX {evo_lib.cx(best)} -> {evo_lib.cx(c)}, {how if ok is True else 'not proven (' + how + ')'}")
+        if ok is True and info is not None:
+            info["verification"] = _weaker(info.get("verification"), label)
         return c if ok is True else None
     finally:
         if tmp is not None:
@@ -1385,9 +1442,12 @@ def _main():
     o.add_argument("input", help="input circuit (.qc)")
     o.add_argument("-o", "--output", help="output file: OpenQASM 3 if it ends in .qasm, else .qc for a unitary result (measurement-based results are always OpenQASM 3)")
     o.add_argument("--net", action="store_true"); o.add_argument("--report")
-    o.add_argument("--fast", action="store_true", help="fast unitary mode (--mode cx only): about --fast-sec seconds, "
-                   "cheap portfolio subset, exact proof first, no CX post-pass; the result is still proven equal to the input or the input is returned")
-    o.add_argument("--fast-sec", type=float, default=FAST_SEC_DEFAULT, help="time budget of --fast in seconds, proof included (default 8, so that the whole run incl. start-up stays under 10)")
+    o.add_argument("--fast", action="store_true", help="fast unitary mode (--mode cx only): cheap portfolio subset, exact proof first, "
+                   "no CX post-pass; the result is checked against the input (see report field `verification`: proved-exact | proved-zx | "
+                   "checked-numeric = NOT a proof | input-returned; with --require-proof only a proof is accepted)")
+    o.add_argument("--fast-sec", type=float, default=FAST_SEC_DEFAULT, help="work budget of --fast in seconds of the reference machine (default 8); "
+                   "by default the same input gives the same output whatever the load (see --fast-clock)")
+    o.add_argument("--fast-clock", action="store_true", help="--fast: count the budget in wall-clock seconds (as in 0.8-dev; the result then depends on the load of the machine)")
     o.add_argument("--no-cache", action="store_true", help="--fast: do not use the cache of proven results ($QOPT_CACHE)")
     o.add_argument("--mode", choices=["cx", "balanced", "t"], default="cx", help="cx: minimum CX, unitary (default); balanced: fewer T with CX <= --cx-factor * unitary CX; t: minimum T (measurements/ancillas allowed), higher CX")
     o.add_argument("--cx-factor", type=float, default=1.5, help="allowed CX growth in balanced mode (default 1.5)")
@@ -1409,7 +1469,7 @@ def _main():
     g4.add_argument("--contrib-sec", type=float, default=CONTRIB_SEC, help=f"time limit per module call in seconds (default {CONTRIB_SEC:g}, $QOPT_CONTRIB_SEC)")
     g4.add_argument("--source-sec", action="append", default=[], metavar="NAME=SEC", help="time limit for one module (arith, bandc, gf2m, cxpass), e.g. --source-sec bandc=900; default --contrib-sec (bandc: at least 300 s above 22 qubits or 500 gates, 600 s above 200 wires or 2000 gates)")
     g4.add_argument("--budget", type=float, default=1500, help="total seconds for all optional-module stages (default 1500; 0 = unlimited)")
-    g4.add_argument("--require-proof", action="store_true", help="above 22 qubits accept module results only with an exact proof (default: also when the proof is out of reach but the sampled checks of qoptct.verify pass; $QOPT_REQUIRE_PROOF=1)")
+    g4.add_argument("--require-proof", action="store_true", help="accept a result only if it is PROVED (proved-exact / proved-zx), in every mode: unitary, --fast, module and measurement results; otherwise the input is returned. Default: also results that passed only a numerical check (labelled checked-numeric in the report) and, above 22 qubits, module results whose proof is out of reach but whose sampled checks pass; $QOPT_REQUIRE_PROOF=1)")
     o.add_argument("--keep-temp", action="store_true", help="keep the work directory with the intermediate files of the stages (its path is in the report as temp_dir)")
     g4.add_argument("--prove", action="store_true", help="finally prove the written result exactly with qoptct.verify (status in the report; a REFUTED result is replaced by the proven unitary one)")
     pv = sp.add_parser("prove", help="exact equivalence proof of a circuit against an input .qc (module qoptct.verify)",
@@ -1547,8 +1607,8 @@ def _main():
     global _PROOF_RESERVE
     _PROOF_RESERVE = min(float(PROVE_SEC), 0.25 * a.time_limit) if _END is not None else 0.0
     finfo = {}
-    names, ref, best, how = optimize(a.input, a.net, fast=a.fast, fast_sec=a.fast_sec, info=finfo, use_cache=not a.no_cache) if a.fast \
-        else optimize(a.input, a.net)
+    names, ref, best, how = optimize(a.input, a.net, fast=a.fast, fast_sec=a.fast_sec, info=finfo, use_cache=not a.no_cache,
+                                     clock=a.fast_clock) if a.fast else optimize(a.input, a.net, info=finfo)
     budget = Budget(a.budget)  # --budget covers the optional-module stages only: its clock starts after the portfolio
     import evo_lib
     if a.post and how:
@@ -1556,18 +1616,24 @@ def _main():
         spec = importlib.util.spec_from_file_location("eng2_improve", ROOT / "contrib" / "eng2" / "improve.py")
         e2 = importlib.util.module_from_spec(spec); spec.loader.exec_module(e2)
         b2 = _stage(mlog, "post", e2.improve, names, best, ref, default=best)  # its input if no improvement is proven
-        if evo_lib.key(b2) < evo_lib.key(best) and _stage(mlog, "post: proof", prove, b2, ref, len(names)) is True:
+        pr2 = (None, None)
+        if evo_lib.key(b2) < evo_lib.key(best):
+            pr2 = _stage(mlog, "post: proof", prove_how, b2, ref, len(names), names, a.input, None, default=(None, None))
+        if pr2[0] is True and (is_proof(pr2[1]) or not REQUIRE_PROOF):
             best, how = b2, how + "+post"
+            finfo["verification"] = _weaker(finfo.get("verification"), pr2[1])
     best0, cx0 = best, evo_lib.cx(best)  # portfolio result: start of the H-gadget searches and base of the balanced cap
     if use_cxpass and how:
-        c = cxpass_unitary(best, ref, len(names), budget, mlog, path=a.input)
+        c = cxpass_unitary(best, ref, len(names), budget, mlog, path=a.input, info=finfo)
         if c is not None:
             best, how = c, how + "+cxpass"
     rep = {"input": a.input, "qubits": len(names), "cx_in": evo_lib.cx(ref), "t_in": evo_lib.tcount(ref),
            "cx_out": evo_lib.cx(best), "t_out": evo_lib.tcount(best), "method": how or "input (not proven)",
            "verified": how is not None, "seconds": round(time.time() - t, 1)}
+    vlabel = (finfo.get("verification") or "checked-numeric") if how else "input-returned"
+    rep["verification"] = vlabel
     segs = None
-    final = {"format": "qc", "how": rep["method"]}
+    final = {"format": "qc", "how": rep["method"], "verification": vlabel}
     if a.meas:
         _, segs, T, CX, ok, mhow = _stage(mlog, "meas", optimize_meas, a.input,
                                           default=(None, None, None, None, None, "stopped at the time limit"))
@@ -1737,6 +1803,23 @@ def _main():
         final.update(t=evo_lib.tcount(best), cx=evo_lib.cx(best), extra_qubits=0, measurements=0, verified=how is not None)
         if how is None:
             final["note"] = "no improvement was proven (or the time limit stopped the search): the input is written"
+    pst = (final.get("proof") or {}).get("status")
+    if final["format"] == "qasm":  # measurement-based / gadget result: exact proof if the final prover said PROVED, else sampled/simulated
+        final["verification"] = "proved-exact" if pst == "PROVED" or str(final.get("check", "")).startswith("PROVED") \
+            else "checked-numeric"
+    elif not how or "verification" not in final:
+        final["verification"] = "input-returned"
+    elif pst == "PROVED":  # --prove: the written unitary result was proven exactly
+        final["verification"] = "proved-exact"
+    rep["verification"] = final["verification"]
+    if REQUIRE_PROOF and not is_proof(final["verification"]) and final["verification"] != "input-returned":
+        # --require-proof: a result without a proof is never handed out; the input is written instead
+        write_unitary(str(fin), names, ref)
+        final = {"format": "qc", "how": "input (fallback: --require-proof and no proof of the result)",
+                 "verification": "input-returned", "t": evo_lib.tcount(ref), "cx": evo_lib.cx(ref), "extra_qubits": 0,
+                 "measurements": 0, "verified": False}
+        rep.update(verification="input-returned", cx_out=evo_lib.cx(ref), t_out=evo_lib.tcount(ref), verified=False,
+                   method="input (not proven)")
     final["file"] = "qc" if fin.read_text()[:400].lstrip().startswith(".v") else "openqasm3"
     if final_out and final["file"] == "openqasm3" and not str(final_out).lower().endswith(QASM_SUFFIXES):
         print(f"warning: {final_out}: the result has measurements and is written as OpenQASM 3 (use a .qasm file "
