@@ -850,7 +850,9 @@ def ang_to_str(A, names=None, exact=False, wrec=None):
         if Fraction(f) == r:
             terms.append((r < 0, _fmt_float(abs(f))))
         elif exact:
-            terms.append((r < 0, '%d.0/%d.0' % (abs(r.numerator), r.denominator)))
+            nu, de = abs(r.numerator), r.denominator
+            # integers above 2**53 are not floats: write them as integer literals (our reader is exact on both)
+            terms.append((r < 0, ('%d.0/%d.0' if max(nu, de) < (1 << 53) else '%d/%d') % (nu, de)))
         else:
             terms.append((f < 0, _fmt_float(abs(f))))
             if wrec is not None:

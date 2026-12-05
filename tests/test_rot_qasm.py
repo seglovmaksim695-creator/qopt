@@ -406,6 +406,20 @@ def test_qiskit_roundtrip_with_parameters():
     assert c3.n == c.n and [g[:2] for g in c3.gates] == [g[:2] for g in c.gates]
 
 
+def test_exact_writing_of_sums_of_floats():
+    # a sum of two floats is not a float, its numerator exceeds 2**53: exact=True must still be read back exactly
+    r = Fraction(0.1) + Fraction(0.2)
+    assert Fraction(float(r)) != r
+    for a in (Ang({'rad': r}), Ang({'rad': -r, 'p:alpha': Fraction(1, 3), 'pi': Fraction(-5, 7)}), Ang({'rad': Fraction(1, 3)})):
+        c = Circ(1, [('rz', (0,), (a,))], params={'alpha': 'float[64]'} if 'p:alpha' in a.c else {})
+        for v in (2, 3):
+            t = dumps(c, v, exact=True, allow_free_params=True)
+            assert loads(t, snap=False).key() == c.key(), (v, t)
+    w = {}
+    dumps(Circ(1, [('rz', (0,), (Ang({'rad': r}),))]), 3, wrec=w)               # inexact rendering is reported
+    assert w['render_err'] == abs(Fraction(float(r)) - r) and w['n_rendered'] == 1
+
+
 def test_qiskit_output_reports_inexact_terms():
     c = loads('OPENQASM 3.0;\ninput float[64] a;\nqubit q;\nrz(a/3 + pi/3) q;\nrz(a/4 + pi/8) q;\n')
     w = {}
