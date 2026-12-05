@@ -146,7 +146,7 @@ def _unreduced(n, prims, K, max_terms, deadline):
     return ps
 
 
-def prove_aligned(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000):
+def prove_aligned(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000, phase='global'):
     """ALIGNED path sums (no rewrite rule at all).  The k-th H of each circuit gets the same path variable y_k; if
     both circuits have the same number of H gates, the same output wire polynomials, the same canonical Z_{2^K}
     phase (Moebius form, includes the H terms) and the same symbolic phase (keys canonical: affine keys with the
@@ -178,27 +178,57 @@ def prove_aligned(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000):
     if why:
         res.update(verdict='NOT_ALIGNED', why=why)
     else:
-        g = (a.thc - b.thc) + Ang.pi(Fraction(2 * (a.ph.get(CONST, 0) - b.ph.get(CONST, 0)), 1 << K))
-        res.update(verdict='PROVED', method='aligned', global_phase=repr(g.mod(2)), global_phase_zero=g.is_zero_phase())
+        g = ((a.thc - b.thc) + Ang.pi(Fraction(2 * (a.ph.get(CONST, 0) - b.ph.get(CONST, 0)), 1 << K))).mod(2)
+        if phase == 'exact' and not g.is_zero_phase():
+            res.update(verdict='NOT_ALIGNED', why=['global phase %r (phase=exact)' % (g,)], global_phase=repr(g), global_phase_zero=g.is_zero_phase())
+        else:
+            res.update(verdict='PROVED', method='aligned', global_phase=repr(g), global_phase_zero=g.is_zero_phase())
     return res
 
 
-def prove(n, out_prims, ref_prims, budget_sec=60.0):
-    """Aligned check first, then the reduction miter (orders max, then min).  PROVED / UNKNOWN / INTERNAL."""
-    r = prove_aligned(n, out_prims, ref_prims, budget_sec)
+def prove(n, out_prims, ref_prims, budget_sec=60.0, phase='global', interp=True,
+          miters=(('prop', 'min'), ('h', 'min'), ('prop', 'max'), ('h', 'max'), ('prop', 'rand'))):
+    """OUT == e^{ig} REF (phase='global') or OUT == REF (phase='exact') for every value of every symbol?
+    Pipeline: aligned path sums (fast path, same H skeleton) -> interleaved miter (qoptct.rot.miter, several
+    schedules / rule orders) -> reduction miter of R1 (orders max, min) -> dyadic instance interpolation
+    (qoptct.rot.interp, at most 3 parameters).  -> dict(verdict=PROVED|UNKNOWN|INTERNAL, method, global_phase, ...).
+    Never answers NOT EQUAL: a failed attempt is no conclusion."""
+    import time
+    if phase not in ('global', 'exact'):
+        raise ValueError("phase must be 'global' or 'exact'")
+    t0 = time.time()
+    end = t0 + budget_sec
+    r = prove_aligned(n, out_prims, ref_prims, budget_sec, phase=phase)
     if r['verdict'] == 'PROVED':
         return r
     tried = [('aligned', r.get('why'))]
-    for order in ('max', 'min'):
-        r = prove_equal_sym(n, out_prims, ref_prims, budget_sec, order=order)
+    from .miter import prove_miter
+    attempts = [('m',) + m for m in miters] + [('s', 'max'), ('s', 'min')]
+    for k, a in enumerate(attempts):
+        left = end - time.time()
+        if left <= 0:
+            tried.append(('budget', 'exhausted'))
+            break
+        per = max(left / (len(attempts) - k + (1 if interp else 0)), min(left, 1.0))
+        if a[0] == 'm':
+            r = prove_miter(n, out_prims, ref_prims, per, mode=a[1], order=a[2], seed=k, phase=phase)
+            name = r['method']
+        else:
+            r = prove_equal_sym(n, out_prims, ref_prims, per, order=a[1], phase=phase)
+            name = r['method'] = 'miter-' + a[1]
         if r['verdict'] in ('PROVED', 'INTERNAL'):
-            r['method'] = 'miter-' + order
             return r
-        tried.append(('miter-' + order, r.get('why')))
-    return dict(verdict='UNKNOWN', tried=tried)
+        tried.append((name, r.get('why')))
+    if interp and end - time.time() > 0:
+        from .interp import prove_interp
+        r = prove_interp(n, out_prims, ref_prims, budget_sec=end - time.time(), phase=phase)
+        if r['verdict'] in ('PROVED', 'INTERNAL'):
+            return r
+        tried.append(('interp', r.get('why')))
+    return dict(verdict='UNKNOWN', tried=tried, time=round(time.time() - t0, 3))
 
 
-def prove_equal_sym(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000, order='min'):
+def prove_equal_sym(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000, order='min', phase='global'):
     """Exact symbolic check: out == exp(i g) ref for every value of every angle atom.
     -> dict(verdict=PROVED|NOT_PROVED|UNKNOWN|INTERNAL, global_phase, stats, why)."""
     import time
@@ -242,7 +272,10 @@ def prove_equal_sym(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000, 
             res.update(verdict='NOT_PROVED', why=bad[:5])
         else:
             c = ps.ph.get(CONST, 0)
-            g = ps.thc + Ang.pi(Fraction(2 * c, 1 << K))
-            res.update(verdict='PROVED', global_phase=repr(g), global_phase_zero=g.is_zero_phase())
+            g = (ps.thc + Ang.pi(Fraction(2 * c, 1 << K))).mod(2)
+            if phase == 'exact' and not g.is_zero_phase():
+                res.update(verdict='NOT_PROVED', why=['global phase %r (phase=exact)' % (g,)], global_phase=repr(g), global_phase_zero=g.is_zero_phase())
+            else:
+                res.update(verdict='PROVED', global_phase=repr(g), global_phase_zero=g.is_zero_phase())
     res['time'] = round(time.time() - t0, 3)
     return res
