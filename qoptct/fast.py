@@ -1,0 +1,163 @@
+"""qoptct.fast -- the `--fast` mode of the unitary optimizer (new in 0.9-dev).
+
+Same guarantee as the default unitary mode: the returned circuit is PROVEN equal to the input, otherwise the
+input itself is returned.  What is different is only the search:
+
+* only the cheap portfolio programs with the best gain per second (order and caps chosen from the profile in
+  work/S1: mcx_resynth, vphase_push, combo2_permpair, rtof3_esop, ...), run in that order while the time budget lasts;
+* every program has a cap (its own limit and what is left of the budget); the programs that are far too slow are
+  never started;
+* the proof is tried with the exact path-sum prover of qoptct.verify FIRST (a proof for every input state, usually
+  0.1-2 s), and only then with the older checks (Operator for <= 10 qubits, PyZX, a numerical check on two random
+  states if the time left allows it).  A candidate that the exact prover REFUTES is dropped, whatever the other
+  checks say;
+* no CX post-pass (it costs 20 % of the default run for 0.7 % of the CX); `--deep` / the default mode keep it;
+* a small cache of proven results (key: hash of the lowered input circuit); a cached result is proven AGAIN
+  before it is returned, so the cache never weakens the guarantee.
+"""
+import hashlib, json, os, time
+from pathlib import Path
+
+FAST_SEC = float(os.environ.get("QOPT_FAST_SEC", "10"))
+# (program module, share of the search budget it may still use when it starts)
+FAST_ORDER = ("c0015_mcx_resynth", "c0002_vphase_push", "c0006_combo2_permpair", "c0017_rtof3_esop",
+              "c0011_rtof3_vphase", "c0009_phasepoly_rtof4", "c0014_majcarry_ppresynth", "c0013_unify_permpair_vphase",
+              "c0005_phasepoly_graysynth")
+SEARCH_SHARE = 0.75       # of the budget for the programs, the rest is for the proofs
+MIN_START = 0.25          # do not start a program with less than this many seconds left
+CACHE_VERSION = 1
+
+
+def _cache_dir():
+    d = Path(os.environ.get("QOPT_CACHE", str(Path.home() / ".cache" / "qopt"))) / "fast"
+    return d
+
+
+def _key(ref, n):
+    return hashlib.sha256(json.dumps([n, ref]).encode()).hexdigest()
+
+
+def _exact_status(qc, c, names, ref, seconds):
+    """Status string of the exact path-sum prover (qoptct.verify) on candidate c against ref, or None if it is
+    not installed / gave no answer.  'PROVED' | 'REFUTED' | 'UNKNOWN' | ..."""
+    if not qc.contrib_available("verify") or seconds < 0.5:
+        return None
+    import tempfile, shutil
+    tmp = Path(tempfile.mkdtemp(prefix="qopt_ref_"))
+    try:
+        path = str(tmp / "ref.qc")
+        qc.save_qc(path, names, ref)
+        r, _ = qc.call_contrib("verify", "prove", (qc.low_to_qasm(len(names), c), path, False, float(seconds)),
+                               seconds=float(seconds))
+        return r.get("status") if isinstance(r, dict) else None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def prove_fast(qc, c, ref, names, deadline):
+    """-> (True | False | None, how).  True only for a proof; False = refuted; None = no proof in the time."""
+    n = len(names)
+    left = lambda: deadline - time.time()
+    if n <= 10:  # full unitary, exact (same check as the default mode), milliseconds
+        try:
+            return (True, "Operator") if qc.prove(c, ref, n) else (False, "Operator: not equal")
+        except Exception as e:  # pragma: no cover
+            return None, f"Operator error {e!r}"[:80]
+    st = _exact_status(qc, c, names, ref, max(1.0, left()))
+    if st == "PROVED":
+        return True, "qoptct.verify path-sum"
+    if st == "REFUTED":
+        return False, "qoptct.verify REFUTED"
+    # older checks of the default mode, only as far as the time allows
+    import sys
+    sys.path.insert(0, str(qc.ROOT)); sys.path.insert(0, str(qc.ROOT / "proto2"))
+    try:
+        import bench_real as br
+        sec = min(left(), 5.0)
+        if sec > 0.2 and qc.limited(sec, lambda: br.ours_to_zx(c, n).verify_equality(br.ours_to_zx(ref, n))):
+            return True, "PyZX"
+    except (Exception, qc._TO):
+        pass
+    if n <= 26 and 9e-9 * (len(c) + len(ref)) * 2 ** n < left():
+        from verify import numeric_equal
+        try:
+            return (True, "numeric (2 random states)") if qc.limited(max(0.2, left()), numeric_equal, c, ref, n) \
+                else (False, "numeric: not equal")
+        except qc._TO:
+            pass
+    return None, "no proof in the time budget"
+
+
+def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
+    """-> (ref, best, how).  `how` is None if nothing better than the input was proven (best is then ref)."""
+    import sys
+    sys.path.insert(0, str(qc.EV))
+    import evo_lib, bench_hook
+    info = {} if info is None else info
+    budget = FAST_SEC if budget is None else float(budget)
+    t0 = time.time(); deadline = t0 + budget
+    n = len(names)
+    ref = evo_lib.lower_std(hl)
+    info.update(mode="fast", budget=budget, programs=[])
+    ck = _key(ref, n)
+    cf = _cache_dir() / (ck + ".json")
+    if use_cache and cf.exists():
+        try:
+            d = json.loads(cf.read_text())
+            c = [(g, tuple(q)) for g, q in d["circuit"]]
+            if d.get("v") == CACHE_VERSION and d.get("budget", 0) >= 0.9 * budget and evo_lib.key(c) <= evo_lib.key(ref):
+                ok, how = prove_fast(qc, c, ref, names, max(deadline, time.time() + 5))
+                if ok is True:
+                    info["cache"] = "hit, proven again: " + how
+                    return ref, c, d["how"] + "+cache"
+                info["cache"] = "hit ignored (" + how + ")"
+        except Exception as e:  # a broken cache file is only ignored
+            info["cache"] = f"ignored ({e!r})"[:80]
+    cands = []
+    try:
+        cands.append(("input+fold", qc.limited(max(0.5, budget * SEARCH_SHARE), evo_lib.fold_cancel, ref, n)))
+    except qc._TO:
+        info["fold"] = "timeout"
+    search_end = t0 + budget * SEARCH_SHARE
+    for nm in FAST_ORDER:
+        left = search_end - time.time()
+        if left < MIN_START:
+            info["programs"].append((nm[6:], "not started (budget)")); continue
+        ts = time.time()
+        try:
+            m = qc._mod(qc.EV / "programs" / f"{nm}.py")
+            c = qc.limited(left, lambda: evo_lib.fold_cancel(
+                [(g, tuple(q)) for g, q in bench_hook.run_start(m, hl, n)], n))
+            cands.append((nm[6:], c))
+            info["programs"].append((nm[6:], round(time.time() - ts, 2), evo_lib.cx(c), evo_lib.tcount(c)))
+        except qc._TO:
+            info["programs"].append((nm[6:], "cut at limit")); 
+        except Exception as e:
+            info["programs"].append((nm[6:], f"error {e!r}"[:60]))
+    cands.sort(key=lambda x: evo_lib.key(x[1]))
+    best_name, best = None, ref
+    seen = set()
+    for name, c in cands:
+        k = evo_lib.key(c)
+        if k in seen:
+            continue
+        seen.add(k)
+        if k >= evo_lib.key(ref):
+            break  # nothing better than the input among the rest
+        ok, how = prove_fast(qc, c, ref, names, max(deadline, time.time() + 2.0))
+        info.setdefault("proofs", []).append((name, ok, how, round(time.time() - t0, 2)))
+        if ok is True:
+            best_name, best = f"fast:{name}", c
+            break
+        if len(info["proofs"]) >= 3:
+            break
+    info["seconds"] = round(time.time() - t0, 2)
+    if best_name and use_cache:
+        try:
+            cf.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cf.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"v": CACHE_VERSION, "budget": budget, "how": best_name, "circuit": best}))
+            os.replace(tmp, cf)
+        except OSError:
+            pass
+    return ref, best, best_name

@@ -236,15 +236,21 @@ def ours_file(path, f):
     return f if want and want == hashlib.sha256(Path(path).read_bytes()).hexdigest() else None
 
 
-def optimize(path, net=False, cxpass=False, budget=None, log=None):
+def optimize(path, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None):
     names, hl = load_qc(path)
-    return optimize_hl(names, hl, net, cxpass, budget, log)
+    return optimize_hl(names, hl, net, cxpass, budget, log, fast=fast, fast_sec=fast_sec, info=info)
 
 
-def optimize_hl(names, hl, net=False, cxpass=False, budget=None, log=None):
+def optimize_hl(names, hl, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None):
     """Same as optimize() for a Toffoli-level gate list (used by the Qiskit plugin).
     cxpass=True: also run the optional CX post-pass (qoptct.contrib.cxpass) on the proven result; its output is
-    used only if (CX, T) drops, T does not grow and the equality is proven again (prove())."""
+    used only if (CX, T) drops, T does not grow and the equality is proven again (prove()).
+    fast=True: the --fast search of qoptct.fast (about `fast_sec` seconds, default 10; proven result or the input;
+    no cxpass, no --net); `info` (a dict) receives the stage report."""
+    if fast:
+        from . import fast as _fast
+        ref, best, best_name = _fast.fast_unitary(sys.modules[__name__], names, hl, fast_sec, info=info)
+        return names, ref, best, best_name
     names, ref, best, best_name = _optimize_hl(names, hl, net)
     if cxpass and best_name:
         c = cxpass_unitary(best, ref, len(names), budget or Budget(), log if log is not None else [])
@@ -1344,6 +1350,10 @@ def _main():
     o.add_argument("input", help="input circuit (.qc)")
     o.add_argument("-o", "--output", help="output file: OpenQASM 3 if it ends in .qasm, else .qc for a unitary result (measurement-based results are always OpenQASM 3)")
     o.add_argument("--net", action="store_true"); o.add_argument("--report")
+    o.add_argument("--fast", action="store_true", help="fast unitary mode (--mode cx only): about --fast-sec seconds, "
+                   "cheap portfolio subset, exact proof first, no CX post-pass; the result is still proven equal to the input or the input is returned")
+    o.add_argument("--fast-sec", type=float, default=10.0, help="time budget of --fast in seconds, proof included (default 10)")
+    o.add_argument("--no-cache", action="store_true", help="--fast: do not use the cache of proven results ($QOPT_CACHE)")
     o.add_argument("--mode", choices=["cx", "balanced", "t"], default="cx", help="cx: minimum CX, unitary (default); balanced: fewer T with CX <= --cx-factor * unitary CX; t: minimum T (measurements/ancillas allowed), higher CX")
     o.add_argument("--cx-factor", type=float, default=1.5, help="allowed CX growth in balanced mode (default 1.5)")
     o.add_argument("--clean", action="store_true", help="clean-ancilla model: .qc wires not listed in the .i line start in |0> and must end in |0>; checked with verify_qasm clean=True")
@@ -1455,6 +1465,8 @@ def _main():
             raise InputError(f"the prover cannot read the input: {det}"[:300])
         sys.exit({"PROVED": 0, "REFUTED": 1}.get(r.get("status"), 2))
     _check_qc(a.input, "input")
+    if a.fast and (a.mode != "cx" or a.net or a.meas or a.tgad or a.post or a.vartodd):
+        raise InputError("--fast is for the unitary mode only: use it with --mode cx and without --net/--meas/--tgad/--post/--vartodd")
     if a.output:
         od = Path(a.output).resolve().parent
         if not od.is_dir():
@@ -1476,7 +1488,7 @@ def _main():
     REQUIRE_PROOF = REQUIRE_PROOF or a.require_proof
     use_contrib = not a.no_contrib
     sources = tuple(s for s in SOURCES if use_contrib and not getattr(a, f"no_{s}") and contrib_available(f"contrib.{s}"))
-    use_cxpass = use_contrib and not a.no_cxpass and contrib_available("contrib.cxpass")
+    use_cxpass = use_contrib and not a.no_cxpass and not a.fast and contrib_available("contrib.cxpass")
     budget, mlog = Budget(a.budget), []
     import tempfile, shutil
     tmpdir = None
@@ -1494,7 +1506,9 @@ def _main():
     _END = t + a.time_limit if a.time_limit and a.time_limit > 0 else None
     global _PROOF_RESERVE
     _PROOF_RESERVE = min(float(PROVE_SEC), 0.25 * a.time_limit) if _END is not None else 0.0
-    names, ref, best, how = optimize(a.input, a.net)
+    finfo = {}
+    names, ref, best, how = optimize(a.input, a.net, fast=a.fast, fast_sec=a.fast_sec, info=finfo) if a.fast \
+        else optimize(a.input, a.net)
     budget = Budget(a.budget)  # --budget covers the optional-module stages only: its clock starts after the portfolio
     import evo_lib
     if a.post and how:
@@ -1698,6 +1712,8 @@ def _main():
         rep["temp_dir"] = work
     rep["final"] = final
     rep["modules"] = {"sources": list(sources), "cxpass": use_cxpass, "verify": contrib_available("verify"), "log": mlog}
+    if a.fast:
+        rep["fast"] = finfo
     rep["seconds_total"] = round(time.time() - t, 1)
     if tmpdir:
         shutil.rmtree(tmpdir, ignore_errors=True)
