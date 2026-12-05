@@ -78,6 +78,55 @@ def expand(name, qs, angs):
         out.append(('gph', (f + l).scale(Fraction(1, 2))))
         return out
     a, b = (qs + (None, None))[:2]
+    h2 = Fraction(1, 2)
+    if name == 'u2':
+        return expand('u', qs, [PI(h2), angs[0], angs[1]])
+    if name == 'r':                     # r(theta, phi) = u(theta, phi - pi/2, pi/2 - phi)
+        return expand('u', qs, [angs[0], angs[1] - PI(h2), PI(h2) - angs[1]])
+    if name == 'cy':
+        return expand('sdg', (b,), []) + [('cx', a, b)] + expand('s', (b,), [])
+    if name == 'ch':
+        return expand('ry', (b,), [PI(Fraction(-1, 4))]) + expand('cz', qs, []) + expand('ry', (b,), [PI(Fraction(1, 4))])
+    if name == 'cs':
+        return expand('cp', qs, [PI(h2)])
+    if name == 'csdg':
+        return expand('cp', qs, [PI(-h2)])
+    if name == 'csx':
+        return [('h', b)] + expand('cp', qs, [PI(h2)]) + [('h', b)]
+    if name == 'crx':
+        return [('h', b)] + expand('crz', qs, [angs[0]]) + [('h', b)]
+    if name == 'cry':
+        return (expand('ry', (b,), [angs[0].scale(h2)]) + [('cx', a, b)] + expand('ry', (b,), [-angs[0].scale(h2)])
+                + [('cx', a, b)])
+    if name in ('ccz', 'ccx', 'toffoli'):
+        c = qs[2]
+        q4, q8 = Fraction(1, 4), Fraction(-1, 4)
+        z = [('ph', (qs[0],), PI(q4)), ('ph', (qs[1],), PI(q4)), ('ph', (c,), PI(q4)),
+             ('ph', (qs[0], qs[1]), PI(q8)), ('ph', (qs[0], c), PI(q8)), ('ph', (qs[1], c), PI(q8)),
+             ('ph', (qs[0], qs[1], c), PI(q4))]
+        return z if name == 'ccz' else [('h', c)] + z + [('h', c)]
+    if name in ('cswap', 'fredkin'):
+        return [('cx', qs[2], qs[1])] + expand('ccx', qs, []) + [('cx', qs[2], qs[1])]
+    if name == 'rxx':
+        return [('h', a), ('h', b)] + expand('rzz', qs, angs) + [('h', a), ('h', b)]
+    if name == 'ryy':
+        m = PI(-h2)
+        return (expand('rx', (a,), [PI(h2)]) + expand('rx', (b,), [PI(h2)]) + expand('rzz', qs, angs)
+                + expand('rx', (a,), [m]) + expand('rx', (b,), [m]))
+    if name == 'dcx':
+        return [('cx', a, b), ('cx', b, a)]
+    if name == 'iswap':
+        return (expand('s', (a,), []) + expand('s', (b,), []) + [('h', a), ('cx', a, b), ('cx', b, a), ('h', b)])
+    if name in ('cu', 'cu3'):
+        th, f, l = angs[:3]
+        g = angs[3] if name == 'cu' else Ang()
+        out = []
+        if g.c:
+            out += expand('p', (a,), [g])
+        out += expand('p', (a,), [(l + f).scale(h2)]) + expand('p', (b,), [(l - f).scale(h2)])
+        out += [('cx', a, b)] + expand('u', (b,), [-th.scale(h2), Ang(), -(f + l).scale(h2)]) + [('cx', a, b)]
+        out += expand('u', (b,), [th.scale(h2), f, Ang()])
+        return out
     if name == 'cz':
         ph((a,), PI(Fraction(1, 2))); ph((b,), PI(Fraction(1, 2))); ph((a, b), PI(Fraction(-1, 2)))
         return out

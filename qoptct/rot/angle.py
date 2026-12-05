@@ -14,7 +14,7 @@ snap=False every float stays an exact 'rad' value.  No rational is ever guessed 
 """
 from fractions import Fraction
 
-__all__ = ['Ang', 'from_float', 'from_qiskit_param', 'ZERO']
+__all__ = ['Ang', 'from_float', 'from_qiskit_param', 'from_sympy', 'ZERO']
 
 
 class Ang:
@@ -156,7 +156,17 @@ def from_qiskit_param(p, snap=True, rec=None):
     if not p.parameters:
         return from_float(float(p), snap, rec)
     import sympy
-    e = sympy.expand(p.sympify())
+    return from_sympy(sympy.expand(p.sympify()), snap, rec)
+
+
+def from_sympy(e, snap=True, rec=None):
+    """Expanded sympy expression (symbols = parameters) -> Ang; linear parts exact, anything else one opaque atom."""
+    import sympy
+    if not e.free_symbols:
+        try:
+            return _num(e, snap, rec)
+        except ValueError:
+            pass
     syms = sorted(e.free_symbols, key=str)
     try:
         poly = sympy.Poly(e, *syms)

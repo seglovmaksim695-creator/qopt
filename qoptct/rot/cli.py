@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`qoptct rot fold IN.qasm -o OUT.qasm [--report r.json]`: read an OpenQASM 2/3 circuit with arbitrary (symbolic)
+angles, merge rotations (phase folding), PROVE the written result against the input, write it.
+
+The proof is made on the text that is written: the output file is read back (exact reading, no snapping) and proved
+equal to the input (up to a global phase, reported) with qoptct.rot.sympath.prove.  If the proof does not succeed, the
+INPUT is written to the output path (byte for byte) and the report says so.
+Exit codes: 0 result proved and written; 2 not proved, input written back; 3 usage / input error (nothing written).
+"""
+import argparse
+import json
+import sys
+import time
+
+from .angle import Ang
+from .circuit import Unsupported
+from .fold import fold
+from .qasm import QasmError, dumps, loads, prims_to_circ
+from .sympath import prove
+
+EXIT_OK, EXIT_NOT_PROVED, EXIT_INPUT = 0, 2, 3
+
+
+def counts(prims):
+    """Counts on the primitive form: phases by kind, CX (a phase on k wires costs 2(k-1) CX when written)."""
+    c = dict(ph=0, clifford=0, t_like=0, arbitrary=0, cx=0, h=0, x=0, swap=0, cx_in_ladders=0)
+    for p in prims:
+        t = p[0]
+        if t == 'ph':
+            c['ph'] += 1
+            A = p[2]
+            if A.is_clifford():
+                c['clifford'] += 1
+            elif A.is_t_like():
+                c['t_like'] += 1
+            else:
+                c['arbitrary'] += 1
+            c['cx_in_ladders'] += 2 * (len(p[1]) - 1)
+        elif t in c:
+            c[t] += 1
+    c['cx_total'] = c['cx'] + c['cx_in_ladders'] + 3 * c['swap']
+    return c
+
+
+def fold_text(text, version_out=None, budget=60.0, exact=False):
+    """-> (out_text or None, report dict).  out_text is None when the proof failed."""
+    t0 = time.time()
+    rep = {}
+    c = loads(text, terminal_measure='keep')
+    ver_in = c.rec['qasm_version']
+    ver = version_out or ver_in
+    rep.update(version_in=ver_in, version_out=ver, qubits=c.n, gates_in=len(c.gates), reading=dict(c.rec),
+               final_measurements=len(c.measures), parameters=sorted(c.params))
+    n, prims = c.prims()
+    out = fold(n, prims)
+    rep['before'] = counts(prims)
+    rep['after'] = counts(out)
+    pg = 'p' if ver == 3 else 'u1'
+    last = None
+    for ex in ((exact,) if exact else (False, True)):
+        oc = prims_to_circ(n, out, pg, c.params, None, c.measures, c.ncl)
+        wrec = {}
+        out_text = dumps(oc, ver, exact=ex, wrec=wrec, allow_free_params=True)
+        c2 = loads(out_text, snap=False, terminal_measure='keep')
+        n2, prims2 = c2.prims()
+        if c2.n != c.n or c2.measures != c.measures:
+            raise AssertionError('internal error: written circuit has a different register or measurements')
+        r = prove(n, prims2, prims, budget)
+        wr = dict(wrec)
+        if 'render_err' in wr:
+            wr['render_err'] = float(wr['render_err'])
+        last = dict(exact_angles=ex, writer=wr, proof={k: v for k, v in r.items() if k != 'tried'},
+                    tried=r.get('tried'))
+        if r['verdict'] == 'PROVED':
+            rep.update(status='PROVED', **last)
+            rep['gates_out'] = len(oc.gates)
+            rep['time'] = round(time.time() - t0, 3)
+            return out_text, rep
+    rep.update(status='NOT_PROVED', **last)
+    rep['time'] = round(time.time() - t0, 3)
+    return None, rep
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog='qoptct rot', description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = p.add_subparsers(dest='cmd', required=True)
+    f = sp.add_parser('fold', help='merge rotations (phase folding) and prove the written result',
+                      description=fold.__doc__)
+    f.add_argument('input', help='OpenQASM 2 or 3 file')
+    f.add_argument('-o', '--output', required=True, help='output file (same OpenQASM version as the input unless --qasm)')
+    f.add_argument('--report', help='write a JSON report here')
+    f.add_argument('--qasm', type=int, choices=[2, 3], help='output version (default: the version of the input)')
+    f.add_argument('--budget', type=float, default=60.0, help='seconds for the proof (default 60)')
+    f.add_argument('--exact-angles', action='store_true',
+                   help='print radian constants that are not floats as exact fractions n.0/d.0 (default: float if the '
+                        'plain float rendering also proves)')
+    try:
+        a = p.parse_args(argv)
+    except SystemExit as e:
+        return EXIT_INPUT if e.code else 0
+    try:
+        with open(a.input, encoding='utf-8') as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError) as e:
+        print('error: cannot read %s: %s' % (a.input, e), file=sys.stderr)
+        return EXIT_INPUT
+    try:
+        out_text, rep = fold_text(text, a.qasm, a.budget, a.exact_angles)
+    except (Unsupported, QasmError) as e:
+        print('error: %s: %s' % (type(e).__name__, e), file=sys.stderr)
+        return EXIT_INPUT
+    rep['input'] = a.input
+    rep['output'] = a.output
+    if out_text is not None:
+        with open(a.output, 'w', encoding='utf-8') as fh:
+            fh.write(out_text)
+        code = EXIT_OK
+        b, af = rep['before'], rep['after']
+        msg = ('PROVED (%s, %.2fs): phases %d -> %d, arbitrary %d -> %d, T-like %d -> %d, CX %d -> %d'
+               % (rep['proof'].get('method'), rep['proof'].get('time', 0), b['ph'], af['ph'], b['arbitrary'],
+                  af['arbitrary'], b['t_like'], af['t_like'], b['cx_total'], af['cx_total']))
+    else:
+        with open(a.output, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+        code = EXIT_NOT_PROVED
+        rep['note'] = 'the folded circuit could not be proved equal to the input; the INPUT was written to the output path'
+        msg = 'NOT PROVED: the input was written to %s unchanged' % a.output
+    rep['exit_code'] = code
+    if a.report:
+        with open(a.report, 'w', encoding='utf-8') as fh:
+            json.dump(rep, fh, indent=1, default=str)
+    print(msg)
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
