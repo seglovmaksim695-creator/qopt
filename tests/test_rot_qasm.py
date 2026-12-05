@@ -354,9 +354,12 @@ def test_roundtrip_mqt_bench(path):
     if not c.params:
         c2 = loads(dumps(c, 2, exact=True), snap=False, terminal_measure='keep')
         assert _nophase(c2) == _nophase(c)
-    if t2p.exists():           # the same circuit exported by Qiskit as OpenQASM 2: same gates and angles (as read)
+    if t2p.exists():           # the same circuit exported by Qiskit as OpenQASM 2: the same operator, PROVED from the two readings
         d2 = loads(t2p.read_text(), terminal_measure='keep')
-        assert d2.n == c.n and [g[:2] for g in d2.gates] == [g[:2] for g in c.gates]
+        assert d2.n == c.n and d2.measures == c.measures
+        n, p3 = c.prims()
+        _, p2 = d2.prims()
+        assert prove(n, p2, p3, 60.0)['verdict'] == 'PROVED', 'QASM2 and QASM3 exports of one circuit, read exactly'
     if c.n <= 10:
         import qiskit.qasm3
         rng = random.Random(7)
