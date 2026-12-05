@@ -137,13 +137,75 @@ def needed_K(*prim_lists, kmax_cap=64):
     return max(3, min(k, kmax_cap) + 1)
 
 
-def prove_equal_sym(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000):
+def _unreduced(n, prims, K, max_terms, deadline):
+    ps = SymPathSum(K, max_terms=max_terms, deadline=deadline)
+    for q in range(n):
+        v = ps.var('x', 'x%d' % q)
+        ps.add_wire(frozenset([1 << v]))
+    ps.apply(prims, reduce_every=0)
+    return ps
+
+
+def prove_aligned(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000):
+    """ALIGNED path sums (no rewrite rule at all).  The k-th H of each circuit gets the same path variable y_k; if
+    both circuits have the same number of H gates, the same output wire polynomials, the same canonical Z_{2^K}
+    phase (Moebius form, includes the H terms) and the same symbolic phase (keys canonical: affine keys with the
+    constant folded into the global part), then the two summands are equal for every (x, y) and every value of the
+    symbols, hence the two operators are equal up to the global phase c0(out) - c0(ref) (reported).
+    This is a sufficient condition only: a mismatch answers NOT_ALIGNED (no conclusion)."""
+    import time
+    t0 = time.time()
+    if sum(p[0] == 'h' for p in out_prims) != sum(p[0] == 'h' for p in ref_prims):
+        return dict(verdict='NOT_ALIGNED', why='different number of H gates', time=0.0)
+    K = needed_K(out_prims, ref_prims)
+    try:
+        a = _unreduced(n, out_prims, K, max_terms, t0 + budget_sec)
+        b = _unreduced(n, ref_prims, K, max_terms, t0 + budget_sec)
+    except (Blowup, Timeout) as e:
+        return dict(verdict='UNKNOWN', why=str(e), time=round(time.time() - t0, 3))
+    why = []
+    if a.w != b.w:
+        why.append('wires')
+    if a.e2 != b.e2:
+        why.append('norm')
+    fa = {m: c for m, c in a.ph.items() if m != CONST}
+    fb = {m: c for m, c in b.ph.items() if m != CONST}
+    if fa != fb:
+        why.append('dyadic phase')
+    if a.th != b.th:
+        why.append('symbolic phase')
+    res = dict(K=K, time=round(time.time() - t0, 3))
+    if why:
+        res.update(verdict='NOT_ALIGNED', why=why)
+    else:
+        g = (a.thc - b.thc) + Ang.pi(Fraction(2 * (a.ph.get(CONST, 0) - b.ph.get(CONST, 0)), 1 << K))
+        res.update(verdict='PROVED', method='aligned', global_phase=repr(g.mod(2)))
+    return res
+
+
+def prove(n, out_prims, ref_prims, budget_sec=60.0):
+    """Aligned check first, then the reduction miter (orders max, then min).  PROVED / UNKNOWN / INTERNAL."""
+    r = prove_aligned(n, out_prims, ref_prims, budget_sec)
+    if r['verdict'] == 'PROVED':
+        return r
+    tried = [('aligned', r.get('why'))]
+    for order in ('max', 'min'):
+        r = prove_equal_sym(n, out_prims, ref_prims, budget_sec, order=order)
+        if r['verdict'] in ('PROVED', 'INTERNAL'):
+            r['method'] = 'miter-' + order
+            return r
+        tried.append(('miter-' + order, r.get('why')))
+    return dict(verdict='UNKNOWN', tried=tried)
+
+
+def prove_equal_sym(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000, order='min'):
     """Exact symbolic check: out == exp(i g) ref for every value of every angle atom.
     -> dict(verdict=PROVED|NOT_PROVED|UNKNOWN|INTERNAL, global_phase, stats, why)."""
     import time
     t0 = time.time()
     K = needed_K(out_prims, ref_prims)
     ps = SymPathSum(K, max_terms=max_terms, deadline=t0 + budget_sec)
+    ps.order = order
     xs = []
     for q in range(n):
         v = ps.var('x', 'x%d' % q)

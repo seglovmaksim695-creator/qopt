@@ -11,7 +11,7 @@ from qiskit.quantum_info import Operator
 from qoptct.rot.angle import Ang, from_qiskit_param
 from qoptct.rot.circuit import from_qiskit, to_qiskit, expand
 from qoptct.rot.fold import fold
-from qoptct.rot.sympath import prove_equal_sym
+from qoptct.rot.sympath import prove_equal_sym, prove_aligned, prove
 
 
 def _env(prims, rng):
@@ -55,6 +55,7 @@ def test_fold_and_prove_numeric_and_symbolic():
     assert nph(out) < nph(prims)
     r = prove_equal_sym(n, out, prims)
     assert r['verdict'] == 'PROVED', r
+    assert prove_aligned(n, out, prims)['verdict'] == 'PROVED'
     rng = random.Random(2)
     for _ in range(3):
         assert _num_equal(n, out, prims, _env(prims, rng))
@@ -98,9 +99,32 @@ def test_canaries_never_proved():
     out = fold(n, prims)
     assert prove_equal_sym(n, out, prims)['verdict'] == 'PROVED'
     rng = random.Random(5)
-    for name, bad in _canaries(out, rng):
-        r = prove_equal_sym(n, bad, prims)
-        assert r['verdict'] != 'PROVED', name
+    assert prove_aligned(n, out, prims)['verdict'] == 'PROVED'
+    cans = _canaries(out, rng)
+    assert len(cans) == 5
+    for name, bad in cans:
+        for r in (prove_equal_sym(n, bad, prims), prove_aligned(n, bad, prims), prove(n, bad, prims)):
+            assert r['verdict'] != 'PROVED', name
+        assert not _num_equal(n, bad, prims, _env(prims, rng)), name   # the canary really is wrong
+
+
+def test_aligned_needs_same_phase_function():
+    # CZ written two ways: same function, different phase-polynomial coefficients -> aligned must still agree
+    qc1 = QuantumCircuit(2); qc1.cz(0, 1)
+    qc2 = QuantumCircuit(2); qc2.h(1); qc2.cx(0, 1); qc2.h(1)
+    n, p1 = from_qiskit(qc1); _, p2 = from_qiskit(qc2)
+    assert prove(n, p2, p1)['verdict'] == 'PROVED'
+    # a symbolic phase on x0 vs on x1: never PROVED
+    a = Parameter('a')
+    q1 = QuantumCircuit(2); q1.rz(a, 0)
+    q2 = QuantumCircuit(2); q2.rz(a, 1)
+    _, r1 = from_qiskit(q1); _, r2 = from_qiskit(q2)
+    assert prove(2, r2, r1)['verdict'] != 'PROVED'
+    # complement: rz(a) after X equals X; rz(-a) up to global phase
+    q3 = QuantumCircuit(1); q3.x(0); q3.rz(a, 0)
+    q4 = QuantumCircuit(1); q4.rz(-a, 0); q4.x(0)
+    _, r3 = from_qiskit(q3); _, r4 = from_qiskit(q4)
+    assert prove_aligned(1, r4, r3)['verdict'] == 'PROVED'
 
 
 def test_param_reading():
