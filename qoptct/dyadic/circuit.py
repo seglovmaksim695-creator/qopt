@@ -579,6 +579,8 @@ def parse_qasm(text):
     defs = {}
     ops, gph = [], []
     rec = {}
+    hdr = re.match(r'\s*OPENQASM\s+(\d+)', _strip_comments(text))
+    version = int(hdr.group(1)) if hdr else 2
     for st in _statements(_strip_comments(text)):
         hw = re.match(r'[A-Za-z_]+', st)
         hw = hw.group(0) if hw else st[:1]
@@ -609,7 +611,9 @@ def parse_qasm(text):
             defs[g.group(1)] = (_split_args(g.group(2) or ''), _split_args(g.group(3)),
                                 [b for b in _statements(g.group(4)) if b])
             continue
+        rec['_qasm_version'] = version
         _call(st, None, None, regs, defs, ops, gph, rec, 0)
+    rec.pop('_qasm_version', None)
     c = DCircuit(N)
     c.angle_rec = rec
     for nm, qs, r in ops:
@@ -640,6 +644,27 @@ def _qarg(a, regs, qmap):
     raise ValueError('unknown qubit argument: %s' % a)
 
 
+
+def _std_types(s, env, rec):
+    """FIX1 (audit AUD1 K1, found again here): check an angle expression against the number TYPES of the standard
+    before reading it.  OpenQASM 3: `/` of two integers is integer division (1/2*pi is 0 for every standard reader,
+    not pi/2), `^` is XOR; integers above 2**53 are rounded by readers.  Such expressions are refused (Unsupported),
+    never read as real arithmetic.  The check is the typed evaluator of qoptct.rot.qasm.  Returns s unchanged."""
+    from ..rot.qasm import eval_expr as typed_eval
+    from ..rot.circuit import Unsupported as RotUnsupported
+    from ..rot.angle import Ang
+    version = rec.get('_qasm_version', 2)
+
+    def lookup(nm):
+        return Ang({'p:' + nm: 1}) if env is not None and nm in env else None
+    try:
+        typed_eval(s, lookup, {}, version)
+    except RotUnsupported as e:
+        raise Unsupported(str(e))
+    except Exception:  # noqa: BLE001 -- anything else is left to the reader below (it has its own errors)
+        pass
+    return s
+
 def _call(st, env, qmap, regs, defs, ops, gph, rec, depth):
     if depth > 64:
         raise ValueError('gate definitions nested too deep')
@@ -650,7 +675,8 @@ def _call(st, env, qmap, regs, defs, ops, gph, rec, depth):
     if not m:
         raise ValueError('cannot read statement: %s' % st[:80])
     mods, name = m.group('mods'), m.group('name')
-    pars = [eval_expr(p, env) for p in _split_params(m.group('par'))] if m.group('par') is not None else []
+    pars = [eval_expr(_std_types(p, env, rec), env) for p in _split_params(m.group('par'))] \
+        if m.group('par') is not None else []
     qargs = [_qarg(a, regs, qmap) for a in _split_args(m.group('args'))]
     if any(len(a) != 1 for a in qargs):
         raise Unsupported('register broadcast is not supported: %s' % st[:80])

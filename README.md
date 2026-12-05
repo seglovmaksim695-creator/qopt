@@ -20,6 +20,8 @@ never returned. Without it, a unitary result that passed only the numerical chec
 `checked-numeric` (this happens when the exact prover and PyZX give no answer in time, mostly above 10 qubits).
 Measurement-based outputs are proved by `qoptct.verify` or, when a proof is out of reach, re-checked by
 independent simulators over many sampled inputs and measurement outcomes (label `checked-numeric`).
+All labels mean equality **up to a global phase** (`up_to_global_phase: true`): this does not matter for a circuit
+that is run on its own, but it does when the result is used under a control (controlled version of the circuit).
 
 Repository: <https://github.com/seglovmaksim695-creator/qopt>  · Version 0.9.0.dev0 (unreleased) · License Apache-2.0 (benchmark files: see `bench_qc/SOURCES.md`) · Author: Maksym Shchehlov
 

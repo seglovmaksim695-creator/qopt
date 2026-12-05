@@ -1,7 +1,10 @@
 """qoptct.fast -- the `--fast` mode of the unitary optimizer (new in 0.9-dev).
 
-Same guarantee as the default unitary mode: the returned circuit is PROVEN equal to the input, otherwise the
-input itself is returned.  What is different is only the search:
+Same checking as the default unitary mode: every returned circuit is checked against the input and labelled
+(`proved-exact` / `proved-zx`: a proof; `checked-numeric`: only a numerical check, NOT a proof; `input-returned`).
+Without --require-proof a result that passed only the numerical check can be returned (label `checked-numeric`);
+with --require-proof only a proved result is returned, otherwise the input itself.  All labels mean equality up to
+a global phase.  What is different is only the search:
 
 * only the cheap portfolio programs with the best gain per second (order and caps chosen from the profile in
   work/S1: mcx_resynth, vphase_push, combo2_permpair, rtof3_esop, ...), run in that order while the time budget lasts;

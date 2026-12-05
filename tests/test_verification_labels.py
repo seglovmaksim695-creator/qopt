@@ -49,6 +49,7 @@ def no_zx(monkeypatch):
 def test_label_proved_exact_cli_fast(tmp_path):
     rep = report(cli("optimize", str(BENCH / "tof_3.qc"), "--fast", "--no-cache", "-o", str(tmp_path / "o.qc")))
     assert rep["verification"] == rep["final"]["verification"] == "proved-exact"
+    assert rep["up_to_global_phase"] is True and rep["final"]["up_to_global_phase"] is True
 
 
 def test_label_proved_exact_cli_default(tmp_path):
@@ -85,6 +86,7 @@ def test_label_input_returned(tmp_path):
     p.write_text(".v a b\n\nBEGIN\ntof a b\nEND\n")
     rep = report(cli("optimize", str(p), "--fast", "--no-cache", "-o", str(tmp_path / "o.qc")))
     assert rep["verification"] == rep["final"]["verification"] == "input-returned"
+    assert rep["up_to_global_phase"] is False
     info = {}
     qoptct.optimize(str(p), fast=True, info=info, use_cache=False)
     assert info["verification"] == "input-returned"

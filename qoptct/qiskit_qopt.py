@@ -170,6 +170,7 @@ class QoptPass(TransformationPass):
         for lab in stats.pop("labels"):
             weakest = lab if weakest is None else qoptct._weaker(weakest, lab)
         stats["verification"] = weakest
+        stats["up_to_global_phase"] = bool(stats["replaced"])     # proofs are up to a global phase (AUD1 V3)
         self.last = stats
         if not stats["replaced"]:
             return dag

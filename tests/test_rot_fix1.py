@@ -243,3 +243,21 @@ def test_bench_proved_means_operator_of_qiskit_reading_equal(f):
         return
     assert not INTFRAC.search(out) or out.lstrip().startswith('OPENQASM 2')
     _assert_proved_means_qiskit_equal(text, out, rep)
+
+
+# ------------------------------------------------------------------------------------------- the same hole in dyadic
+def test_dyadic_reader_refuses_integer_division_in_qasm3():
+    """`qoptct dyadic prove` read `p(1/2*pi)` (OpenQASM 3) as S and answered PROVED against `s`, while every standard
+    reader reads p(0) (FIX1, HOLES.md H2).  Now refused; OpenQASM 2 keeps real arithmetic."""
+    from qoptct.dyadic import parse_qasm, Unsupported as DUnsupported
+    from qoptct.dyadic.api import prove_qasm
+    with pytest.raises(DUnsupported):
+        parse_qasm(H3 + 'p(1/2*pi) q[0];\n')
+    with pytest.raises(DUnsupported):
+        parse_qasm(H3 + 'p(2^3*pi/16) q[0];\n')
+    r = prove_qasm(H3 + 'p(1/2*pi) q[0];\n', reference=H3 + 's q[0];\n')
+    assert r['verdict'] != 'PROVED'
+    assert prove_qasm(H3 + 'p(pi/2) q[0];\n', reference=H3 + 's q[0];\n')['verdict'] == 'PROVED'
+    assert prove_qasm(H2 + 'u1(1/2*pi) q[0];\n', reference=H2 + 's q[0];\n')['verdict'] == 'PROVED'
+    # gate parameters are angles: g(1) with p(a/2*pi) is pi/2 (Qiskit reads the same)
+    assert prove_qasm(H3 + 'gate g(a) r { p(a/2*pi) r; }\ng(1) q[0];\n', reference=H3 + 's q[0];\n')['verdict'] == 'PROVED'

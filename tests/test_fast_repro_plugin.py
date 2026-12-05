@@ -68,6 +68,7 @@ def test_plugin_uses_fast_exact_proof_and_reports_label():
     PassManager([p]).run(toffoli_circuit())
     assert p.last["replaced"] >= 1
     assert p.last["verification"] == "proved-exact"
+    assert p.last["up_to_global_phase"] is True
 
 
 def test_plugin_hands_the_original_run_to_the_prover(monkeypatch):

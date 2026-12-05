@@ -1875,6 +1875,9 @@ def _main():
         os.replace(tmpf, dst)
     if a.keep_temp:
         rep["temp_dir"] = work
+    # every proof / check of this program is up to a global phase (AUD1 V3); the input written back is exact
+    final["up_to_global_phase"] = final.get("verification") != "input-returned"
+    rep["up_to_global_phase"] = final["up_to_global_phase"]
     rep["final"] = final
     rep["modules"] = {"sources": list(sources), "cxpass": use_cxpass, "verify": contrib_available("verify"), "log": mlog}
     if a.fast:
