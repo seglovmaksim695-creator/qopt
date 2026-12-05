@@ -34,6 +34,8 @@ TIME_MODEL = {
     "c0017_rtof3_esop": (8.581e-06, 1.32, 1.31),
 }
 SKIP_FACTOR = 1.5
+EXACT_FIRST_MAX_QUBITS = 30   # above this PyZX is tried first (cheaper, but it can answer only "equal" or "no idea")
+PROOF_EXTRA = float(os.environ.get("QOPT_FAST_PROOF_EXTRA", "12"))  # seconds the proof of the best candidate may take beyond the budget
 MAX_PROVER_MB = int(os.environ.get("QOPT_FAST_MAX_MB", "1500"))  # the exact prover is stopped above this resident size
 
 
@@ -83,21 +85,27 @@ def prove_fast(qc, c, ref, names, deadline):
             return (True, "Operator") if qc.prove(c, ref, n) else (False, "Operator: not equal")
         except Exception as e:  # pragma: no cover
             return None, f"Operator error {e!r}"[:80]
+    import sys
+    sys.path.insert(0, str(qc.ROOT)); sys.path.insert(0, str(qc.ROOT / "proto2"))
+
+    def pyzx(cap):
+        try:
+            import bench_real as br
+            sec = min(left(), cap)
+            return sec > 0.2 and bool(qc.limited(sec, lambda: br.ours_to_zx(c, n).verify_equality(br.ours_to_zx(ref, n))))
+        except (Exception, qc._TO):
+            return False
+
+    if n > EXACT_FIRST_MAX_QUBITS and pyzx(4.0):  # measured: the exact prover needs ~10 s at 66 qubits, PyZX 3 s (when it succeeds)
+        return True, "PyZX"
     st = _exact_status(qc, c, names, ref, max(1.0, left()))
     if st == "PROVED":
         return True, "qoptct.verify path-sum"
     if st == "REFUTED":
         return False, "qoptct.verify REFUTED"
     # older checks of the default mode, only as far as the time allows
-    import sys
-    sys.path.insert(0, str(qc.ROOT)); sys.path.insert(0, str(qc.ROOT / "proto2"))
-    try:
-        import bench_real as br
-        sec = min(left(), 5.0)
-        if sec > 0.2 and qc.limited(sec, lambda: br.ours_to_zx(c, n).verify_equality(br.ours_to_zx(ref, n))):
-            return True, "PyZX"
-    except (Exception, qc._TO):
-        pass
+    if n <= EXACT_FIRST_MAX_QUBITS and pyzx(5.0):
+        return True, "PyZX"
     if n <= 26 and 9e-9 * (len(c) + len(ref)) * 2 ** n < left():
         from verify import numeric_equal
         try:
@@ -168,6 +176,7 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
     cands.sort(key=lambda x: evo_lib.key(x[1]))
     best_name, best = None, ref
     seen = set()
+    proof_deadline = max(deadline, time.time() + PROOF_EXTRA)  # a proven result is worth more than keeping the budget
     for name, c in cands:
         k = evo_lib.key(c)
         if k in seen:
@@ -175,7 +184,7 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
         seen.add(k)
         if k >= evo_lib.key(ref):
             break  # nothing better than the input among the rest
-        ok, how = prove_fast(qc, c, ref, names, max(deadline, time.time() + 2.0))
+        ok, how = prove_fast(qc, c, ref, names, proof_deadline)
         info.setdefault("proofs", []).append((name, ok, how, round(time.time() - t0, 2)))
         if ok is True:
             best_name, best = f"fast:{name}", c
