@@ -21,8 +21,26 @@ from pathlib import Path
 FAST_SEC = float(os.environ.get("QOPT_FAST_SEC", "8"))
 # (program module, share of the search budget it may still use when it starts)
 FAST_ORDER = ("c0015_mcx_resynth", "c0002_vphase_push", "c0006_combo2_permpair", "c0017_rtof3_esop",
-              "c0011_rtof3_vphase", "c0009_phasepoly_rtof4", "c0014_majcarry_ppresynth", "c0013_unify_permpair_vphase",
-              "c0005_phasepoly_graysynth")
+              "c0011_rtof3_vphase", "c0014_majcarry_ppresynth", "c0009_phasepoly_rtof4", "c0013_unify_permpair_vphase",
+              "c0005_phasepoly_graysynth", "c0001_combo2")
+# run time of a program ~ c * G**a * n**b  (G = gates after lowering, n = qubits); fitted by work/S1/scripts/fit_times.py on the 23
+# bench_qc circuits and three generated adders (n = 34..130); median error 30-80 %, so it is only used to SKIP programs that
+# would not fit (predicted > 1.5 x the time left), never to promise a time
+TIME_MODEL = {
+    "c0001_combo2": (1.195e-07, 2.04, 1.09), "c0002_vphase_push": (1.623e-07, 1.97, 0.74),
+    "c0005_phasepoly_graysynth": (2.743e-05, 1.06, 1.68), "c0006_combo2_permpair": (7.033e-06, 2.35, -1.30),
+    "c0009_phasepoly_rtof4": (4.253e-03, 0.52, 1.18), "c0011_rtof3_vphase": (6.174e-06, 1.36, 1.24),
+    "c0013_unify_permpair_vphase": (1.266e-05, 1.30, 1.20), "c0014_majcarry_ppresynth": (2.731e-05, 1.95, -0.28),
+    "c0017_rtof3_esop": (8.581e-06, 1.32, 1.31),
+}
+SKIP_FACTOR = 1.5
+
+
+def predict_sec(name, gates, n):
+    m = TIME_MODEL.get(name)
+    return 0.0 if m is None else m[0] * gates ** m[1] * n ** m[2]
+
+
 SEARCH_SHARE = 0.75       # of the budget for the programs, the rest is for the proofs
 PATIENCE = int(os.environ.get("QOPT_FAST_PATIENCE", "0"))  # early stop after this many programs in a row with no gain; 0 = off (measured: on = -50% time on small circuits but +3.7% CX)
 MIN_START = 0.25          # do not start a program with less than this many seconds left
@@ -127,6 +145,9 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
         left = search_end - time.time()
         if left < MIN_START:
             info["programs"].append((nm[6:], "not started (budget)")); continue
+        pred = predict_sec(nm, len(ref), n)
+        if pred > SKIP_FACTOR * left:
+            info["programs"].append((nm[6:], f"skipped (predicted {pred:.1f} s > {SKIP_FACTOR} x {left:.1f} s left)")); continue
         ts = time.time()
         try:
             m = qc._mod(qc.EV / "programs" / f"{nm}.py")
