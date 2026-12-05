@@ -24,6 +24,7 @@ FAST_ORDER = ("c0015_mcx_resynth", "c0002_vphase_push", "c0006_combo2_permpair",
               "c0011_rtof3_vphase", "c0009_phasepoly_rtof4", "c0014_majcarry_ppresynth", "c0013_unify_permpair_vphase",
               "c0005_phasepoly_graysynth")
 SEARCH_SHARE = 0.75       # of the budget for the programs, the rest is for the proofs
+PATIENCE = int(os.environ.get("QOPT_FAST_PATIENCE", "3"))  # stop after this many programs in a row that bring nothing new
 MIN_START = 0.25          # do not start a program with less than this many seconds left
 CACHE_VERSION = 1
 
@@ -119,7 +120,10 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
     except qc._TO:
         info["fold"] = "timeout"
     search_end = t0 + budget * SEARCH_SHARE
+    best_key, idle = (evo_lib.key(cands[0][1]) if cands else None), 0
     for nm in FAST_ORDER:
+        if PATIENCE and idle >= PATIENCE:
+            info["programs"].append((nm[6:], "not started (early stop)")); continue
         left = search_end - time.time()
         if left < MIN_START:
             info["programs"].append((nm[6:], "not started (budget)")); continue
@@ -129,6 +133,11 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
             c = qc.limited(left, lambda: evo_lib.fold_cancel(
                 [(g, tuple(q)) for g, q in bench_hook.run_start(m, hl, n)], n))
             cands.append((nm[6:], c))
+            k = evo_lib.key(c)
+            if best_key is None or (k[0], k[1]) < (best_key[0], best_key[1]):
+                best_key, idle = k, 0
+            else:
+                idle += 1
             info["programs"].append((nm[6:], round(time.time() - ts, 2), evo_lib.cx(c), evo_lib.tcount(c)))
         except qc._TO:
             info["programs"].append((nm[6:], "cut at limit")); 

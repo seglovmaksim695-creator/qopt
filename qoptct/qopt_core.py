@@ -236,12 +236,14 @@ def ours_file(path, f):
     return f if want and want == hashlib.sha256(Path(path).read_bytes()).hexdigest() else None
 
 
-def optimize(path, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None):
+def optimize(path, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None,
+             use_cache=True):
     names, hl = load_qc(path)
-    return optimize_hl(names, hl, net, cxpass, budget, log, fast=fast, fast_sec=fast_sec, info=info)
+    return optimize_hl(names, hl, net, cxpass, budget, log, fast=fast, fast_sec=fast_sec, info=info, use_cache=use_cache)
 
 
-def optimize_hl(names, hl, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None):
+def optimize_hl(names, hl, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None,
+                use_cache=True):
     """Same as optimize() for a Toffoli-level gate list (used by the Qiskit plugin).
     cxpass=True: also run the optional CX post-pass (qoptct.contrib.cxpass) on the proven result; its output is
     used only if (CX, T) drops, T does not grow and the equality is proven again (prove()).
@@ -249,7 +251,7 @@ def optimize_hl(names, hl, net=False, cxpass=False, budget=None, log=None, fast=
     no cxpass, no --net); `info` (a dict) receives the stage report."""
     if fast:
         from . import fast as _fast
-        ref, best, best_name = _fast.fast_unitary(sys.modules[__name__], names, hl, fast_sec, info=info)
+        ref, best, best_name = _fast.fast_unitary(sys.modules[__name__], names, hl, fast_sec, use_cache=use_cache, info=info)
         return names, ref, best, best_name
     names, ref, best, best_name = _optimize_hl(names, hl, net)
     if cxpass and best_name:
@@ -1507,7 +1509,7 @@ def _main():
     global _PROOF_RESERVE
     _PROOF_RESERVE = min(float(PROVE_SEC), 0.25 * a.time_limit) if _END is not None else 0.0
     finfo = {}
-    names, ref, best, how = optimize(a.input, a.net, fast=a.fast, fast_sec=a.fast_sec, info=finfo) if a.fast \
+    names, ref, best, how = optimize(a.input, a.net, fast=a.fast, fast_sec=a.fast_sec, info=finfo, use_cache=not a.no_cache) if a.fast \
         else optimize(a.input, a.net)
     budget = Budget(a.budget)  # --budget covers the optional-module stages only: its clock starts after the portfolio
     import evo_lib
