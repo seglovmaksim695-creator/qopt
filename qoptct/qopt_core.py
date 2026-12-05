@@ -377,6 +377,7 @@ def optimize_meas(path):
     return names, low, T, CX, ok, how
 
 
+FAST_SEC_DEFAULT = float(os.environ.get("QOPT_FAST_SEC", "8"))
 QASM = {"h": "h", "x": "x", "z": "z", "s": "s", "sdg": "sdg", "t": "t", "tdg": "tdg", "cx": "cx", "cz": "cz"}
 
 
@@ -1354,7 +1355,7 @@ def _main():
     o.add_argument("--net", action="store_true"); o.add_argument("--report")
     o.add_argument("--fast", action="store_true", help="fast unitary mode (--mode cx only): about --fast-sec seconds, "
                    "cheap portfolio subset, exact proof first, no CX post-pass; the result is still proven equal to the input or the input is returned")
-    o.add_argument("--fast-sec", type=float, default=10.0, help="time budget of --fast in seconds, proof included (default 10)")
+    o.add_argument("--fast-sec", type=float, default=FAST_SEC_DEFAULT, help="time budget of --fast in seconds, proof included (default 8, so that the whole run incl. start-up stays under 10)")
     o.add_argument("--no-cache", action="store_true", help="--fast: do not use the cache of proven results ($QOPT_CACHE)")
     o.add_argument("--mode", choices=["cx", "balanced", "t"], default="cx", help="cx: minimum CX, unitary (default); balanced: fewer T with CX <= --cx-factor * unitary CX; t: minimum T (measurements/ancillas allowed), higher CX")
     o.add_argument("--cx-factor", type=float, default=1.5, help="allowed CX growth in balanced mode (default 1.5)")

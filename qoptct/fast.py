@@ -18,13 +18,13 @@ input itself is returned.  What is different is only the search:
 import hashlib, json, os, time
 from pathlib import Path
 
-FAST_SEC = float(os.environ.get("QOPT_FAST_SEC", "10"))
+FAST_SEC = float(os.environ.get("QOPT_FAST_SEC", "8"))
 # (program module, share of the search budget it may still use when it starts)
 FAST_ORDER = ("c0015_mcx_resynth", "c0002_vphase_push", "c0006_combo2_permpair", "c0017_rtof3_esop",
               "c0011_rtof3_vphase", "c0009_phasepoly_rtof4", "c0014_majcarry_ppresynth", "c0013_unify_permpair_vphase",
               "c0005_phasepoly_graysynth")
 SEARCH_SHARE = 0.75       # of the budget for the programs, the rest is for the proofs
-PATIENCE = int(os.environ.get("QOPT_FAST_PATIENCE", "3"))  # stop after this many programs in a row that bring nothing new
+PATIENCE = int(os.environ.get("QOPT_FAST_PATIENCE", "0"))  # early stop after this many programs in a row with no gain; 0 = off (measured: on = -50% time on small circuits but +3.7% CX)
 MIN_START = 0.25          # do not start a program with less than this many seconds left
 CACHE_VERSION = 1
 
