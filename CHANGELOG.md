@@ -2,6 +2,33 @@
 
 Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.8.0; 0.5.0 to 0.7.0 were not released separately.
 
+## 0.9.0.dev0 — unreleased
+
+### Added
+* **`--fast`** (`qoptct optimize X.qc --fast`, `qoptct.optimize(path, fast=True)`): a cheap subset of the portfolio programs in the order of
+  gain per second, the exact path-sum prover first, no CX post-pass; 23 Amy benchmarks in about 1/7 of the time of the default mode
+  for about 4 % more CX (table in README, "Speed modes"). `--fast-sec` sets its work budget.
+* **Reproducible `--fast`**: the budget is counted in model seconds (`qoptct.fast.TIME_MODEL`), not by the wall clock, so the same input
+  gives byte-identical output at any machine load (0.8-dev gave 283 or 301 CX on `adder_8`). The wall clock is used only for emergency caps
+  (6 x the budget); if one fires the report says `fast.reproducible: false`. `--fast-clock` restores the clock budget.
+* **Verification labels.** Every report has `verification` (and `final.verification`): `proved-exact` (exact path-sum prover),
+  `proved-zx` (PyZX), `checked-numeric` (numerical check: random states or a floating-point comparison of the matrices; NOT a proof),
+  `input-returned`. `qoptct.prove_how(c, ref, n)` returns the label; `qoptct.is_proof(label)`.
+* **`--require-proof` for the unitary modes** (default, `--fast`, `--net`, `--post`, CX post-pass, Python `require_proof=True`, Qiskit plugin):
+  a result without a proof is not returned, the input is. Before 0.9 it applied to module results above 22 qubits only.
+* Qiskit plugin: `QoptPass(fast=True, fast_sec=None, require_proof=True)`; the original part of the circuit is written to a temporary `.qc` and
+  handed to the exact prover (hundreds of times faster than proving against a re-written copy); `QoptPass.last["verification"]`.
+* `save_qc` writes Toffoli (`ccx`) gates.
+
+### Changed
+* **Honest wording.** The default mode used to accept a result for 11-26 qubits after a numerical check on two random states when PyZX did
+  not finish, while README 0.8 called every unitary output "proven". Now the exact prover is tried first for every size (also <= 10 qubits,
+  where only a floating-point matrix comparison was made), a result that passed only a numerical check is labelled `checked-numeric`, and
+  README, `--help` and the plugin docstring say "proved" only for `proved-exact` / `proved-zx`.
+* The Qiskit plugin uses `--fast` by default and replaces a part only with a proof (`require_proof=True`).
+* The fast-mode cache key includes the budget mode; a cached result is proved again before it is returned and is ignored under
+  `--require-proof` if the new check is only numerical.
+
 ## 0.8.0 — 2026-11-24
 
 ### Added

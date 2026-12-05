@@ -488,6 +488,9 @@ class Budget:
         return max(0.0, min(want, left))
 
 
+# memory cap of the child processes of the CX post-pass and of the candidate sources (MB, resident); above it the child is killed
+# and the stage gives no result (0.8 let cxpass grow past 3 GB on a 202-qubit adder); the exact prover has its own cap in qoptct.fast
+CXPASS_MAX_MB = int(os.environ.get("QOPT_CXPASS_MAX_MB", "1500"))
 MODULES = {}  # optional override: short name ("contrib.arith", "verify", ...) -> importable module name
 
 
@@ -528,6 +531,23 @@ def _kill_tree(pid):
             pass
 
 
+def _tree_rss_kb(pid):
+    """Resident size in KB of process `pid` and all its descendants (the exact prover starts worker processes of its own;
+    measuring only the direct child, as 0.8-dev did, let a proof grow to 2-3 GB past a 1.5 GB cap)."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True, timeout=5).stdout
+        rows = [tuple(int(x) for x in ln.split()) for ln in out.splitlines() if len(ln.split()) == 3]
+    except Exception:  # noqa: BLE001
+        return 0
+    tree, grew = {pid}, True
+    while grew:
+        grew = False
+        for q, pp, _ in rows:
+            if pp in tree and q not in tree:
+                tree.add(q); grew = True
+    return sum(r for q, _, r in rows if q in tree)
+
+
 def call_contrib(name, fn, args=(), kwargs=None, seconds=60.0, grace=None, max_rss_mb=None):
     """Run qoptct.<name>.<fn>(*args, **kwargs) in a child process, killed after seconds + grace
     (default grace: 5 s + 25 % of seconds, at most 30 s; covers interpreter start and imports).
@@ -560,11 +580,7 @@ def call_contrib(name, fn, args=(), kwargs=None, seconds=60.0, grace=None, max_r
                     except subprocess.TimeoutExpired:
                         if time.time() >= end:
                             raise
-                        try:
-                            rss = int(subprocess.run(["ps", "-o", "rss=", "-p", str(p.pid)], capture_output=True, text=True,
-                                                     timeout=5).stdout.strip() or 0)
-                        except Exception:  # noqa: BLE001
-                            rss = 0
+                        rss = _tree_rss_kb(p.pid)
                         if rss > max_rss_mb * 1024:
                             _kill_tree(p.pid)
                             try:
@@ -1020,7 +1036,7 @@ def contrib_candidates(path, clean, sources, budget, log):
             log.append(f"{name}: skipped (time budget)"); continue
         t0 = time.time()
         r, err = call_contrib(f"contrib.{name}", "candidates", (str(Path(path).resolve()), bool(clean)),
-                              {"budget_sec": sec}, seconds=sec)
+                              {"budget_sec": sec}, seconds=sec, max_rss_mb=CXPASS_MAX_MB)
         if err:
             log.append(f"{name}: {err}"); continue
         good = 0
@@ -1049,7 +1065,7 @@ def cxpass_qasm(text, path, clean, budget, log, better):
     if st0 is None or sec < min(5.0, CONTRIB_SEC):
         return None
     r, err = call_contrib("contrib.cxpass", "improve", (text, bool(clean)),
-                          {"budget_sec": sec, "ref": str(Path(path).resolve())}, seconds=sec)
+                          {"budget_sec": sec, "ref": str(Path(path).resolve())}, seconds=sec, max_rss_mb=CXPASS_MAX_MB)
     if err or not isinstance(r, str):
         log.append(f"cxpass: {err or 'bad result'}"); return None
     st = qasm_stats(r)
@@ -1078,7 +1094,7 @@ def cxpass_unitary(best, ref, n, budget, log, path=None, info=None):
             save_qc(path, [f"q{i}" for i in range(n)], ref)
         path = str(Path(path).resolve())
         r, err = call_contrib("contrib.cxpass", "improve", (low_to_qasm(n, best), False), {"budget_sec": sec, "ref": path},
-                              seconds=sec)
+                              seconds=sec, max_rss_mb=CXPASS_MAX_MB)
         u = qasm_unitary(r) if isinstance(r, str) else None
         if err or u is None or u[0] != n:
             log.append(f"cxpass: {err or 'no unitary result'}"); return None

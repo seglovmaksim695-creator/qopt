@@ -10,12 +10,18 @@
 
 `qopt` reduces the **T count** and the **CNOT (CX) count** of Clifford+T circuits given as Toffoli networks
 (Feynman `.qc` format). It has a unitary mode and measurement-based modes, and it **never reports a circuit that
-has not been checked**: unitary outputs are proven equal to the input (or the input is returned), and every
-measurement-based output is proven equal by the exact prover `qoptct.verify` or, when a proof is out of reach,
-re-checked by independent simulators over many sampled inputs and measurement outcomes before it is written
-(the JSON report says which).
+has not been checked**, and it says how: the JSON report has a field `verification` (also `final.verification`)
+with one of four values. `proved-exact`: proved equal for every input by the path-sum prover `qoptct.verify`;
+`proved-zx`: proved by PyZX; `checked-numeric`: only a numerical check (random states, or a floating-point
+comparison of the full matrices up to 10 qubits) — **this is not a proof**; `input-returned`: nothing better was
+found or nothing could be checked, the input is written. Only `proved-*` is called a proof anywhere in this
+project. With `--require-proof` (every mode, also `--fast` and the Qiskit plugin) a result without a proof is
+never returned. Without it, a unitary result that passed only the numerical check is still returned, labelled
+`checked-numeric` (this happens when the exact prover and PyZX give no answer in time, mostly above 10 qubits).
+Measurement-based outputs are proved by `qoptct.verify` or, when a proof is out of reach, re-checked by
+independent simulators over many sampled inputs and measurement outcomes (label `checked-numeric`).
 
-Repository: <https://github.com/seglovmaksim695-creator/qopt>  · Version 0.8.0 (unreleased) · License Apache-2.0 (benchmark files: see `bench_qc/SOURCES.md`) · Author: Maksym Shchehlov
+Repository: <https://github.com/seglovmaksim695-creator/qopt>  · Version 0.9.0.dev0 (unreleased) · License Apache-2.0 (benchmark files: see `bench_qc/SOURCES.md`) · Author: Maksym Shchehlov
 
 ## Installation
 
@@ -59,7 +65,10 @@ Python: `import qoptct; names, ref, best, how = qoptct.optimize("X.qc")`.
 
 | option | meaning |
 |---|---|
-| `--mode cx` (default) | unitary output, minimum CX; proven equal to the input, otherwise the input is returned. Written as `.qc`, or as OpenQASM 3 if the `-o` file name ends in `.qasm` |
+| `--mode cx` (default) | unitary output, minimum CX; checked against the input (report field `verification`), otherwise the input is returned. Written as `.qc`, or as OpenQASM 3 if the `-o` file name ends in `.qasm` |
+| `--fast` | the fast unitary search of 0.9 (see "Speed modes"): the same output for the same input on any machine load |
+| `--fast-sec S` | work budget of `--fast` (default 8 model seconds; not the wall clock) |
+| `--fast-clock` | `--fast` with the budget counted by the wall clock (0.8-dev behaviour: the result depends on the load) |
 | `--mode balanced` | measurement-based output (OpenQASM 3) with lower T and CX ≤ `--cx-factor` (1.5) × unitary CX, if one is found and verified |
 | `--mode t` | lowest T found (measurement-based), CX may grow |
 | `--clean` | clean-ancilla model (see below) for the measurement-based modes |
@@ -74,7 +83,7 @@ Python: `import qoptct; names, ref, best, how = qoptct.optimize("X.qc")`.
 | `--time-limit S` | overall seconds of a run (default 3600; 0 = none): all searches — the unitary portfolio, its proofs, the module stages and the measurement-based searches — stop there and the best result checked so far is written (in the worst case the input itself). Only the final check of a written measurement-based result (or `--prove`) may follow: usually under a minute, at most ~15 min |
 | `--and-sec S` | seconds for the variant search of the logical-AND compiler in balanced/t modes (default 1800; 0 = unlimited) |
 | `--contrib-sec S`, `--source-sec NAME=S` | time limit of one module call (default 240 s; `bandc` gets more on large circuits) |
-| `--require-proof` | accept module results above 22 qubits only with an exact proof |
+| `--require-proof` | accept only results with a proof (`proved-exact` / `proved-zx`) in every mode (unitary, `--fast`, module and measurement-based results, `--net`, `--post`); otherwise the input is returned. `$QOPT_REQUIRE_PROOF=1` |
 | `--keep-temp` | keep the work directory with the intermediate files of the stages (path in the report: `temp_dir`) |
 
 Measurement-based outputs are written only if they pass the checks described below; otherwise the unitary result is
@@ -92,6 +101,22 @@ Exit codes of `qoptct optimize`: 0 — a result was written; 3 — usage or inpu
 malformed circuit, unknown gate, undeclared wire, missing output directory), reported as one `error: ...` line on
 stderr. `qoptct prove`: 0 PROVED, 1 REFUTED, 2 UNKNOWN, 3 usage or input error (an input error is never reported as
 REFUTED). `python -m qoptct.verify` uses the same codes.
+
+## Speed modes (new in 0.9)
+
+| mode | what it does | 23 Amy benchmarks (`bench_qc`), sum | when to use it |
+|---|---|---|---|
+| `--fast` | a cheap subset of the portfolio (best gain per second first), the exact prover first, no CX post-pass; budget `--fast-sec 8` in *work* seconds, so the same input gives the same output (byte for byte) on an idle and on a loaded machine | CX 1933, T 1687, 141 s CPU in total (at most ~35 s per circuit on a loaded Mac) | default for the Qiskit plugin and for interactive use |
+| default (`--mode cx`) | all 13 programs of the portfolio (120 s each at most), the exact prover, then the CX post-pass | CX 1855, T 1683, 698 s CPU | when time does not matter |
+| `--deep` | not implemented in 0.9 (planned: the default mode with the programs in parallel and repetition until no gain) | - | - |
+| `--fast --fast-clock` | `--fast` with the budget counted by the wall clock (the result depends on the load) | CX 1951, T 1687, 113 s | only to reproduce 0.8-dev numbers |
+| Qiskit `optimization_level=3` (for comparison) | `transpile` to Clifford+T | CX 2861, T 3076 | - |
+
+Every one of these 23 results was checked against its input independently of qoptct (Qiskit `Operator` up to 12 qubits, MQT QCEC
+or `qoptct prove` above) and carries the label `proved-exact` in its report. The numbers come from `work/F2/scripts/summarize.py`; times are CPU
+seconds on a busy 10-core Mac and vary by about 15 %; the CX and T counts of `--fast` do not vary. `--fast` is not better than the default mode:
+it gives up 4.2 % of CX (and nothing in T) for a run about 5 times shorter; on one circuit (`qcla_com_7`) 9 CX more, on `mod5_4` 3 CX more.
+Above ~100 qubits and 10^4 gates neither mode may be able to prove a result; then the input is returned (`verification: input-returned`).
 
 ## Optional modules and exact proofs (new in 0.4)
 
@@ -217,7 +242,11 @@ CX/T after `transpile` with a Clifford+T basis (Qiskit 2.6.2, levels 1–3 gave 
 | mod5_4 | 28 / 22 | 25 / 16 | 11 / 8 |
 | barenco_tof_3 | 24 / 24 | 20 / 16 | 16 / 16 |
 
-A part of the circuit is replaced only if the new version is **proven** equal, strictly cheaper (CX, then T),
+A part of the circuit is replaced only if the new version is **proven** equal (`QoptPass(require_proof=True)`, the default;
+`QoptPass.last["verification"]` is `proved-exact` or `proved-zx`; with `require_proof=False` a result that passed only a
+numerical check is replaced too and is labelled `checked-numeric`; the plugin uses the `--fast` search
+(`QoptPass(fast=False)` for the slow default mode) and hands the original part to the exact prover, which is what makes the
+proof take a fraction of a second), strictly cheaper (CX, then T),
 and uses only gates and qubit pairs allowed by the basis / coupling map / target; everything else
 (measurements, rotations, other gates) is left as it is. With a coupling map, compare with
 `Operator.from_circuit(out)`. On circuits with up to 10 qubits per part the global phase is kept exactly.
