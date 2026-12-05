@@ -94,7 +94,7 @@ def test_time_limit_cuts_hanging_portfolio(tmp_path, monkeypatch):
 
 def test_time_limit_cuts_hanging_proof(tmp_path, monkeypatch):
     """The candidate proofs of the portfolio hang: cut at the limit; nothing unproven is written as a result."""
-    monkeypatch.setattr(core, "prove", lambda *a: time.sleep(600))
+    monkeypatch.setattr(core, "prove_how", lambda *a: time.sleep(600))  # 0.9: the portfolio proves through prove_how
     monkeypatch.setattr(core, "_prove_unitary_exact", lambda *a: None)
     out, rep = tmp_path / "o.qc", tmp_path / "r.json"
     t = time.time()
@@ -102,6 +102,7 @@ def test_time_limit_cuts_hanging_proof(tmp_path, monkeypatch):
     assert time.time() - t < 30
     r = json.loads(rep.read_text())
     assert r["search_seconds"] <= 4.5 and not r["final"]["verified"] and r["method"] == "input (not proven)"
+    monkeypatch.undo()  # the real prover for the comparison below
     assert qoptct.load_qc(str(out))[1] == qoptct.load_qc(str(BENCH / "tof_3.qc"))[1] or _equal_to_input(out, BENCH / "tof_3.qc")
 
 
@@ -199,8 +200,10 @@ def test_verify_cli_input_errors(bad_inputs):
 GOOD = ROOT / "results" / "best" / "strict" / "tof_3.qasm"
 FAKE_SRC = "def candidates(qc_path, clean, budget_sec=60.0):\n    return [{'qasm': open(%r).read(), 'note': 'known good'}]\n"
 FAKE_VER = ("import os\nfrom qoptct.verify import check_dense, check_sparse, check_big, quick_check\n"
-            "def prove(*a, **k):  # PROVED on the first call, UNKNOWN (out of time) afterwards\n"
+            "def prove(*a, **k):  # PROVED on the first call for a measurement-based text, UNKNOWN (out of time) afterwards;\n"
             "    m = %r\n"
+            "    if 'measure' not in a[0]:  # 0.9: the unitary portfolio asks the exact prover first; the fake knows nothing about it\n"
+            "        return {'status': 'UNKNOWN', 'method': 'fake', 'detail': 'unitary text'}\n"
             "    if os.path.exists(m):\n"
             "        return {'status': 'UNKNOWN', 'method': 'fake', 'detail': 'time budget exceeded'}\n"
             "    open(m, 'w').close()\n"

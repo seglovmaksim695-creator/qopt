@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""qoptct 0.8.0 (project "qopt") -- verified Clifford+T circuit optimizer.
+"""qoptct 0.9.0.dev0 (project "qopt") -- verified Clifford+T circuit optimizer.
 Install: pip install qoptct  (neural mode --net: pip install "qoptct[net]"). Python: import qoptct.
 
   qoptct optimize INPUT.qc [-o OUTPUT] [--mode cx|balanced|t] [--clean] [--meas] [--net] [--post] [--report r.json]
       Input: Feynman .qc (H, X, Z, T, T*, S, S*, P, P*, tof with 1-3 qubits, multi-qubit Z/Zd).
       --mode cx (default): unitary result with minimum CX (portfolio of rewriting programs + phase folding;
-      --net adds neural block resynthesis). The result is ALWAYS proven equal to the input
-      (<=10 qubits: full unitary; otherwise PyZX, then a numerical check in complex128 up to 26 qubits, then the
-      exact path-sum prover of qoptct.verify);
-      if equality is not proven the input circuit is returned.
+      --net adds neural block resynthesis). The result is checked against the input and the
+      report says how (field `verification`): proved-exact (exact path-sum prover qoptct.verify, tried first),
+      proved-zx (PyZX), checked-numeric (full unitary with a tolerance up to 10 qubits, or two random states up to
+      26 qubits: NOT a proof), input-returned (nothing better was found or checked: the input is written).
+      --require-proof accepts only proved-* results (otherwise the input is returned). --fast: cheap, reproducible search.
       --mode balanced / t: measurement-based circuits (OpenQASM 3) with fewer T; every such output is checked
       by the independent simulator verify_qasm (<=22 qubits) or proven exactly (qoptct.verify) before it is written.
       Optional modules (v0.4): candidate sources qoptct.contrib.arith / bandc / gf2m (recognized arithmetic,
@@ -95,7 +96,7 @@ def limited(seconds, fn, *a):
             signal.setitimer(signal.ITIMER_REAL, max(0.001, _LIMITS[-1] - time.time()))
 from pathlib import Path
 
-__version__ = "0.8.0"
+__version__ = "0.9.0.dev0"
 TORCH_MSG = ('the neural mode (--net / net=True) needs PyTorch, which is an optional dependency of qoptct.\n'
              'Install it with:  pip install "qoptct[net]"   (or: pip install torch)')
 
