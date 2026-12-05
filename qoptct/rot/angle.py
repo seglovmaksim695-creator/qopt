@@ -71,16 +71,41 @@ class Ang:
     def pi_coef(self):
         return self.c.get('pi', Fraction(0))
 
-    def split_dyadic(self, kmax):
-        """-> (r, rest): r = pi coefficient mod 2 if it is p/2^k with k <= kmax (else 0), rest = the remaining form."""
+    def pi_split(self):
+        """-> (d, s): the pi coefficient r mod 2 written as r = d + s (mod 2) with d dyadic and s of odd denominator,
+        both in [0, 2).  The decomposition is unique (Q/2Z is the direct sum of its 2-primary part and its odd part:
+        r/2 = u + v mod 1 with u in Z[1/2]/Z and v of odd denominator, by the Chinese remainder theorem).  Since
+        exp(i pi r [P]) = exp(i pi d [P]) exp(i pi s [P]) for integer [P], the split is exact for phases."""
         r = self.pi_coef() % 2
-        den = r.denominator
-        d = dict(self.c)
-        d.pop('pi', None)
-        if den & (den - 1) == 0 and den <= (1 << kmax):
-            return r, Ang(d)
-        d['pi'] = r
-        return Fraction(0), Ang(d)
+        x = r / 2
+        num, den = x.numerator, x.denominator
+        a = (den & -den).bit_length() - 1
+        m = den >> a
+        if m == 1:
+            return r, Fraction(0)
+        if a == 0:
+            return Fraction(0), r
+        U = num * pow(m, -1, 1 << a) % (1 << a)
+        V = num * pow(1 << a, -1, m) % m
+        d = Fraction(2 * U, 1 << a) % 2
+        s = Fraction(2 * V, m) % 2
+        assert (d + s - r) % 2 == 0, (r, d, s)
+        return d, s
+
+    def split_dyadic(self, kmax):
+        """-> (r, rest): r = the dyadic part of the pi coefficient (mod 2) if its denominator is <= 2^kmax (else 0),
+        rest = the remaining form (its pi coefficient = the odd-denominator part, or everything if r = 0)."""
+        d, s = self.pi_split()
+        rest = dict(self.c)
+        rest.pop('pi', None)
+        if d.denominator <= (1 << kmax):
+            if s:
+                rest['pi'] = s
+            return d, Ang(rest)
+        r = self.pi_coef() % 2
+        if r:
+            rest['pi'] = r
+        return Fraction(0), Ang(rest)
 
     def is_clifford(self):
         """multiple of pi/2 (as a phase angle)."""

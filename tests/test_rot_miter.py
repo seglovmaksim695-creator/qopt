@@ -355,3 +355,35 @@ def test_interp_refuses_opaque():
     q1 = QuantumCircuit(1); q1.rz(t * t, 0)
     n, a = from_qiskit(q1)
     assert prove_interp(n, a, a, 10)['verdict'] == 'UNKNOWN'
+
+
+# ------------------------------------------------------------------ mixed dyadic / non-dyadic multiples of pi
+def test_pi_split_unique_and_exact():
+    rng = random.Random(9)
+    for _ in range(3000):
+        r = Fraction(rng.randint(-500, 500), rng.randint(1, 400))
+        d, s = PI(r).pi_split()
+        assert (d + s - r) % 2 == 0
+        assert d.denominator & (d.denominator - 1) == 0 and s.denominator % 2 == 1
+        r2 = Fraction(rng.randint(-500, 500), rng.randint(1, 400))
+        d2, s2 = PI(r2).pi_split()
+        d3, s3 = PI(r + r2).pi_split()
+        assert (d + d2 - d3) % 2 == 0 and (s + s2 - s3) % 2 == 0      # additive: the split is canonical
+
+
+def test_aligned_with_mixed_multiples_of_pi():
+    """QASMBench dnn: rz(1.1*pi) merged with T gives 27/20 pi; the reference keeps 11/10 pi (symbolic part) and
+    1/4 pi (dyadic part).  The canonical split makes the aligned check see the same phase (was NOT_ALIGNED)."""
+    qc = QuantumCircuit(2)
+    qc.h(0); qc.rz(1.1 * math.pi, 0); qc.t(0); qc.cx(0, 1); qc.p(math.pi / 3, 1); qc.cx(0, 1); qc.p(math.pi / 6, 1)
+    qc.p(-math.pi / 12, 0); qc.h(1)
+    n, pr = from_qiskit(qc, snap=False)
+    c = loads('OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\nh q[0];\nrz(1.1*pi) q[0];\nt q[0];\ncx q[0],q[1];\n'
+              'p(pi/3) q[1];\ncx q[0],q[1];\np(pi/6) q[1];\np(-pi/12) q[0];\nh q[1];\n')
+    n, pr = c.prims()
+    out = fold(n, pr)
+    assert sum(p[0] == 'ph' for p in out) < sum(p[0] == 'ph' for p in pr)
+    assert prove_aligned(n, out, pr)['verdict'] == 'PROVED'
+    bad = list(out) + [('ph', (0,), PI(Fraction(2, 3)))]
+    assert _rel(n, bad, pr, random.Random(1)) == 'different'
+    assert prove(n, bad, pr, 10)['verdict'] != 'PROVED'

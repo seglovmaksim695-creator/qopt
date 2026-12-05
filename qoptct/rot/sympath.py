@@ -131,9 +131,8 @@ def needed_K(*prim_lists, kmax_cap=64):
     for prims in prim_lists:
         for p in prims:
             if p[0] == 'ph':
-                d = (p[2].pi_coef() % 2).denominator
-                if d & (d - 1) == 0:
-                    k = max(k, d.bit_length() - 1)
+                d = p[2].pi_split()[0].denominator       # dyadic component (also of mixed angles like 11/10 pi)
+                k = max(k, d.bit_length() - 1)
     return max(3, min(k, kmax_cap) + 1)
 
 
