@@ -25,7 +25,7 @@ FAST_ORDER = ("c0015_mcx_resynth", "c0002_vphase_push", "c0006_combo2_permpair",
               "c0005_phasepoly_graysynth", "c0001_combo2")
 # run time of a program ~ c * G**a * n**b  (G = gates after lowering, n = qubits); fitted by work/S1/scripts/fit_times.py on the 23
 # bench_qc circuits and three generated adders (n = 34..130); median error 30-80 %, so it is only used to SKIP programs that
-# would not fit (predicted > 1.5 x the time left), never to promise a time
+# would not fit (predicted > 0.8 x the time left), never to promise a time
 TIME_MODEL = {
     "c0001_combo2": (1.195e-07, 2.04, 1.09), "c0002_vphase_push": (1.623e-07, 1.97, 0.74),
     "c0005_phasepoly_graysynth": (2.743e-05, 1.06, 1.68), "c0006_combo2_permpair": (7.033e-06, 2.35, -1.30),
@@ -33,7 +33,7 @@ TIME_MODEL = {
     "c0013_unify_permpair_vphase": (1.266e-05, 1.30, 1.20), "c0014_majcarry_ppresynth": (2.731e-05, 1.95, -0.28),
     "c0017_rtof3_esop": (8.581e-06, 1.32, 1.31),
 }
-SKIP_FACTOR = 1.5
+SKIP_FACTOR = 0.8
 EXACT_FIRST_MAX_QUBITS = 30   # above this PyZX is tried first (cheaper, but it can answer only "equal" or "no idea")
 PROOF_EXTRA = float(os.environ.get("QOPT_FAST_PROOF_EXTRA", "12"))  # seconds the proof of the best candidate may take beyond the budget
 MAX_PROVER_MB = int(os.environ.get("QOPT_FAST_MAX_MB", "1500"))  # the exact prover is stopped above this resident size
