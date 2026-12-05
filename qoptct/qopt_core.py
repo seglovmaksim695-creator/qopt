@@ -116,6 +116,8 @@ ELITE = ("c0001_combo2", "c0002_vphase_push", "c0005_phasepoly_graysynth", "c000
          "c0013_unify_permpair_vphase", "c0014_majcarry_ppresynth", "c0015_mcx_resynth", "c0017_rtof3_esop")
 PROG_SEC = int(os.environ.get("QOPT_PROG_SEC", "120")); PROVE_SEC = int(os.environ.get("QOPT_PROVE_SEC", "600"))
 FOLD_SEC = int(os.environ.get("QOPT_FOLD_SEC", "1800"))
+FALLBACK_TRIES = int(os.environ.get("QOPT_FALLBACK_TRIES", "3"))  # further candidates tried when the best three are not proven
+FALLBACK_PROVE_SEC = int(os.environ.get("QOPT_FALLBACK_PROVE_SEC", "60"))
 PYZX_SEC = int(os.environ.get("QOPT_PYZX_SEC", "120"))  # базовой свёртке на больших схемах (hwb) нужно больше 120 с
 ONE = {"H": "h", "X": "x", "T": "t", "T*": "tdg", "S": "s", "S*": "sdg", "P": "s", "P*": "sdg"}
 OUT = {"h": "H", "x": "X", "t": "T", "tdg": "T*", "s": "S", "sdg": "S*"}
@@ -357,25 +359,48 @@ def _optimize_hl(names, hl, net=False, ref_path=None, info=None):
         print(f"  portfolio: {len(skipped)} program(s) skipped (time limit)", file=sys.stderr)
     cands.sort(key=lambda x: evo_lib.key(x[1]))
     best_name, best = None, ref
-    for name, c in cands[:3]:  # проверяем лучшие по очереди до первого доказанного
-        sec = _within(PROVE_SEC)
+    def attempt(name, c, own):
+        """Prove candidate c within `own` seconds (and the run limit); -> True if it is accepted."""
+        sec = _within(own)
         if sec is None:
-            break
+            return None
         # exact path-sum proof first (all basis inputs; 0.1-2 s where PyZX/numeric need up to minutes), then PyZX,
         # then a numerical check (labelled checked-numeric, accepted only without --require-proof)
         try:
-            ok, label = limited(sec, prove_how, c, ref, n, names, ref_path, sec or PROVE_SEC)
+            ok, label = limited(sec, prove_how, c, ref, n, names, ref_path, sec or own)
         except _TO:
             ok, label = None, None
         if ok is True and REQUIRE_PROOF and not is_proof(label):
             ok = None
             if info is not None:
                 info.setdefault("rejected", []).append(f"{name}: {label} (--require-proof)")
-        if ok is True:
-            best_name, best = name, c
-            if info is not None:
-                info["verification"] = label
+        if ok is True and info is not None:
+            info["verification"] = label
+        return ok is True
+
+    for name, c in cands[:3]:  # the best three, in turn, up to the first proven one
+        r = attempt(name, c, PROVE_SEC)
+        if r is None:
             break
+        if r:
+            best_name, best = name, c; break
+    if best_name is None and _within(0) is not None:
+        # none of the best three was proven (large circuits: the exact prover meets its memory cap): a few further
+        # distinct candidates that are better than the input get a short try each
+        seen = {evo_lib.key(c) for _, c in cands[:3]}
+        extra = []
+        for name, c in cands[3:]:
+            k = evo_lib.key(c)
+            if k >= evo_lib.key(ref):
+                break
+            if k not in seen:
+                seen.add(k); extra.append((name, c))
+        for name, c in extra[:FALLBACK_TRIES]:
+            r = attempt(name, c, FALLBACK_PROVE_SEC)
+            if r is None:
+                break
+            if r:
+                best_name, best = name, c; break
     sec = _within(0)
     if net and best_name and sec is not None:
         os.environ.update(GCANCEL="1", RTOF="1", PORTFOLIO="1", MODEL3="models/rt_3_si2_3q.pt")

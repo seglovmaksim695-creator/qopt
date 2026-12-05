@@ -20,6 +20,14 @@ Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.
   handed to the exact prover (hundreds of times faster than proving against a re-written copy); `QoptPass.last["verification"]`.
 * `save_qc` writes Toffoli (`ccx`) gates.
 
+### Fixed
+* **Memory of the default mode on large circuits.** The resident-size cap of a module child (`call_contrib(max_rss_mb=...)`) measured only
+  the direct child, but the exact prover works in grandchild processes: on a 202-qubit adder (`cuccaro_100`) the proof grew to 2-3 GB and the
+  whole run was killed from outside after ~16 minutes (and the cap of `--fast` did not work either). The cap now counts the whole process tree
+  (`qoptct.qopt_core._tree_rss_kb`); the CX post-pass and the candidate sources have a cap of their own (`QOPT_CXPASS_MAX_MB`, 1500). A proof
+  that meets the cap ends as UNKNOWN, the next candidate is tried (the best three in turn, then up to `QOPT_FALLBACK_TRIES` = 3 further ones
+  for `QOPT_FALLBACK_PROVE_SEC` = 60 s each), and if nothing is proved the input is returned.
+
 ### Changed
 * **Honest wording.** The default mode used to accept a result for 11-26 qubits after a numerical check on two random states when PyZX did
   not finish, while README 0.8 called every unitary output "proven". Now the exact prover is tried first for every size (also <= 10 qubits,
