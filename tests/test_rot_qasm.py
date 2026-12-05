@@ -95,16 +95,20 @@ def test_angle_expressions_are_exact():
     cases = {
         'pi/4': Ang({'pi': P(1, 4)}), '3*pi/8': Ang({'pi': P(3, 8)}), '-pi': Ang({'pi': P(-1)}),
         'pi*3/8': Ang({'pi': P(3, 8)}), '(pi/2)/2': Ang({'pi': P(1, 4)}), 'π/2': Ang({'pi': P(1, 2)}),
-        'tau/4': Ang({'pi': P(1, 2)}), '2**3*pi/16': Ang({'pi': P(1, 2)}), '2^3*pi/16': Ang({'pi': P(1, 2)}),
+        'tau/4': Ang({'pi': P(1, 2)}), '2**3*pi/16': Ang({'pi': P(1, 2)}),
         'theta': Ang({'p:theta': 1}), '2*theta - 3*pi/4': Ang({'p:theta': 2, 'pi': P(-3, 4)}),
         'theta/3 + phi/6': Ang({'p:theta': P(1, 3), 'p:phi': P(1, 6)}), '-(theta - pi/2)': Ang({'p:theta': -1, 'pi': P(1, 2)}),
-        '1/3': Ang({'rad': P(1, 3)}), '0.5': Ang({'rad': P(1, 2)}), '2': Ang({'rad': P(2)}),
+        '1.0/3': Ang({'rad': P(1, 3)}), '6/2': Ang({'rad': P(3)}), '0.5': Ang({'rad': P(1, 2)}), '2': Ang({'rad': P(2)}),
         '0': Ang(), 'pi - pi': Ang(), '0.1': Ang({'rad': Fraction(0.1)}),
         'theta*2/4': Ang({'p:theta': P(1, 2)}), '(theta + theta)/2 - theta': Ang(),
     }
     for text, want in cases.items():
         got, _ = _ang(text)
         assert got == want, (text, got, want)
+    # OpenQASM 3: ^ is XOR and 1/3 is integer division (FIX1): refused; in OpenQASM 2 both are real arithmetic
+    for text in ('2^3*pi/16', '1/3'):
+        with pytest.raises(Unsupported):
+            _ang(text)
 
 
 def test_opaque_expressions_and_functions():

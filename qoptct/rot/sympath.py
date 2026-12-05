@@ -179,7 +179,7 @@ def prove_aligned(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000):
         res.update(verdict='NOT_ALIGNED', why=why)
     else:
         g = (a.thc - b.thc) + Ang.pi(Fraction(2 * (a.ph.get(CONST, 0) - b.ph.get(CONST, 0)), 1 << K))
-        res.update(verdict='PROVED', method='aligned', global_phase=repr(g.mod(2)))
+        res.update(verdict='PROVED', method='aligned', global_phase=repr(g.mod(2)), global_phase_zero=g.is_zero_phase())
     return res
 
 
@@ -242,6 +242,7 @@ def prove_equal_sym(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000, 
             res.update(verdict='NOT_PROVED', why=bad[:5])
         else:
             c = ps.ph.get(CONST, 0)
-            res.update(verdict='PROVED', global_phase=repr(ps.thc + Ang.pi(Fraction(2 * c, 1 << K))))
+            g = ps.thc + Ang.pi(Fraction(2 * c, 1 << K))
+            res.update(verdict='PROVED', global_phase=repr(g), global_phase_zero=g.is_zero_phase())
     res['time'] = round(time.time() - t0, 3)
     return res

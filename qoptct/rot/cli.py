@@ -16,6 +16,7 @@ from .angle import Ang
 from .circuit import Unsupported
 from .fold import fold
 from .qasm import QasmError, dumps, loads, prims_to_circ
+from .stdcheck import check_text
 from .sympath import prove
 
 EXIT_OK, EXIT_NOT_PROVED, EXIT_INPUT = 0, 2, 3
@@ -51,12 +52,19 @@ def fold_text(text, version_out=None, budget=60.0, exact=False):
     ver = version_out or ver_in
     rep.update(version_in=ver_in, version_out=ver, qubits=c.n, gates_in=len(c.gates), reading=dict(c.rec),
                final_measurements=len(c.measures), parameters=sorted(c.params))
+    std_in = check_text(text, c)
+    rep['standard_reader'] = dict(input=std_in)
     n, prims = c.prims()
     out = fold(n, prims)
     rep['before'] = counts(prims)
     rep['after'] = counts(out)
     pg = 'p' if ver == 3 else 'u1'
     last = None
+    if not std_in['agree']:
+        rep.update(status='NOT_PROVED', why='the standard reader (Qiskit) does not confirm our reading of the INPUT: '
+                   + str(std_in['why']))
+        rep['time'] = round(time.time() - t0, 3)
+        return None, rep
     for ex in ((exact,) if exact else (False, True)):
         oc = prims_to_circ(n, out, pg, c.params, None, c.measures, c.ncl)
         wrec = {}
@@ -72,6 +80,18 @@ def fold_text(text, version_out=None, budget=60.0, exact=False):
         last = dict(exact_angles=ex, writer=wr, proof={k: v for k, v in r.items() if k != 'tried'},
                     tried=r.get('tried'))
         if r['verdict'] == 'PROVED':
+            std_out = check_text(out_text, c2)
+            last['standard_reader_output'] = std_out
+            if not std_out['agree']:
+                last['why'] = ('proved on our reading, but the standard reader (Qiskit) does not confirm it: '
+                              + str(std_out['why']))
+                continue
+            rep['standard_reader']['output'] = std_out
+            # equality INCLUDING the global phase is claimed only when nothing about the phase is uncertain
+            exact_phase = (r.get('global_phase_zero') is True and std_in['phase_agree'] and std_out['phase_agree']
+                           and ver == 3 and ver_in == 3 and not c.rec.get('n_phase_convention')
+                           and not c2.rec.get('n_phase_convention'))
+            rep['up_to_global_phase'] = not exact_phase
             rep.update(status='PROVED', **last)
             rep['gates_out'] = len(oc.gates)
             rep['time'] = round(time.time() - t0, 3)

@@ -189,9 +189,19 @@ def _func(name, a, rec):
 
 _TOK = re.compile(r'\s*(?:(\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)|(\d+)'
                   r'|(' + _NAME + r')|(\*\*|[-+*/^(),]))')
+# Integers are exactly representable as floats up to 2**53; an integer that is larger changes its value when it is
+# converted to float (as every standard reader does when it meets an angle), so it is refused.
+INT_LIMIT = 1 << 53
 
 
-def _tokens(s):
+def _check_int(n, s):
+    if abs(n) > INT_LIMIT:
+        raise Unsupported('integer %d in angle expression %r is larger than 2**53: it is not exactly a float, '
+                          'readers would round it' % (n, s))
+    return n
+
+
+def _tokens(s, version=2):
     pos, out = 0, []
     s = s.strip()
     while pos < len(s):
@@ -203,18 +213,37 @@ def _tokens(s):
         if fl is not None:
             out.append(('num', Fraction(float(fl))))
         elif it is not None:
-            out.append(('num', Fraction(int(it))))
+            out.append(('int', Fraction(_check_int(int(it), s))))
         elif name is not None:
             out.append(('name', name))
+        elif op == '^':
+            if version == 3:
+                raise Unsupported('^ is bitwise XOR in OpenQASM 3 (not a power): %r' % s)
+            out.append(('op', '**'))
         else:
-            out.append(('op', '**' if op == '^' else op))
+            out.append(('op', op))
     return out
 
 
-def eval_expr(s, lookup, rec):
-    """Angle expression text -> value (Ang or sympy).  lookup(name) -> value or None."""
-    toks = _tokens(s)
+class IntConst:
+    """Marker returned by a lookup for a name of integer type (OpenQASM 3 `const int n = ...`)."""
+
+    def __init__(self, value):
+        self.value = value
+
+
+def eval_expr(s, lookup, rec, version=2):
+    """Angle expression text -> value (Ang or sympy).  lookup(name) -> value, IntConst or None.
+
+    Types follow the standard.  OpenQASM 2: every number is real.  OpenQASM 3: integer literals (and `const int`) are
+    integers, `pi`, float literals, parameters and functions are floats; + - * ** of two integers is an integer, `/` of
+    two integers is INTEGER division (OpenQASM 3 spec, classical types: "integer division `/`", example 3 / 2 = 1).
+    The spec does not fix the rounding of a non-exact quotient (Qiskit rounds down, C truncates), so a non-exact
+    integer quotient is refused (Unsupported) instead of guessed; an exact one (6/2) is the integer.  A negative
+    integer power is refused the same way.  Integers above 2**53 are refused (see INT_LIMIT)."""
+    toks = _tokens(s, version)
     pos = [0]
+    typed = version == 3
 
     def peek():
         return toks[pos[0]] if pos[0] < len(toks) else (None, None)
@@ -224,11 +253,20 @@ def eval_expr(s, lookup, rec):
         pos[0] += 1
         return t
 
+    def both_int(x, y):
+        return typed and x[1] and y[1]
+
+    def int_result(v):
+        _check_int(_numval(v), s)
+        return v, True
+
     def expr():
         v = term()
         while peek() in (('op', '+'), ('op', '-')):
             _, o = eat()
-            v = _add(v, term(), 1 if o == '+' else -1)
+            w = term()
+            r = _add(v[0], w[0], 1 if o == '+' else -1)
+            v = int_result(r) if both_int(v, w) else (r, False)
         return v
 
     def term():
@@ -236,13 +274,27 @@ def eval_expr(s, lookup, rec):
         while peek() in (('op', '*'), ('op', '/')):
             _, o = eat()
             w = unary()
-            v = _mul(v, w) if o == '*' else _div(v, w)
+            if o == '*':
+                r = _mul(v[0], w[0])
+                v = int_result(r) if both_int(v, w) else (r, False)
+            elif both_int(v, w):
+                x, y = _numval(v[0]), _numval(w[0])
+                if y == 0:
+                    raise QasmError('division by zero in an angle expression')
+                if x % y:
+                    raise Unsupported('integer division %s/%s in angle expression %r: in OpenQASM 3 `/` of two '
+                                      'integers is integer division, so this is not %s; write %s.0/%s for a real '
+                                      'quotient' % (x, y, s, x / y, x, y))
+                v = int_result(Ang({'rad': x / y}))
+            else:
+                v = (_div(v[0], w[0]), False)
         return v
 
     def unary():
         if peek() == ('op', '-'):
             eat()
-            return _add(Ang(), unary(), -1)
+            v = unary()
+            return _add(Ang(), v[0], -1), v[1]
         if peek() == ('op', '+'):
             eat()
             return unary()
@@ -252,7 +304,15 @@ def eval_expr(s, lookup, rec):
         v = atom()
         if peek() == ('op', '**'):
             eat()
-            return _pow(v, unary(), rec)
+            w = unary()
+            if both_int(v, w):
+                if _numval(w[0]) < 0:
+                    raise Unsupported('negative integer power in angle expression %r (integer type in OpenQASM 3)'
+                                      % s)
+                if _numval(w[0]) > 4096:
+                    raise Unsupported('exponent too large in an angle expression')
+                return int_result(Ang({'rad': _numval(v[0]) ** int(_numval(w[0]))}))
+            return _pow(v[0], w[0], rec), False
         return v
 
     def atom():
@@ -261,7 +321,9 @@ def eval_expr(s, lookup, rec):
             raise QasmError('truncated angle expression %r' % s)
         eat()
         if kind == 'num':
-            return Ang({'rad': val})
+            return Ang({'rad': val}), False
+        if kind == 'int':
+            return Ang({'rad': val}), True
         if kind == 'name':
             if peek() == ('op', '('):
                 eat()
@@ -269,15 +331,17 @@ def eval_expr(s, lookup, rec):
                 if peek() != ('op', ')'):
                     raise QasmError('missing ) in %r' % s)
                 eat()
-                return _func(val, a, rec)
+                return _func(val, a[0], rec), False
             if val in ('pi', 'π'):
-                return Ang.pi(1)
+                return Ang.pi(1), False
             if val in ('tau', 'τ'):
-                return Ang.pi(2)
+                return Ang.pi(2), False
             v = lookup(val)
             if v is None:
                 raise QasmError('unknown name %r in angle expression %r' % (val, s))
-            return v
+            if isinstance(v, IntConst):
+                return v.value, True
+            return v, False
         if val == '(':
             v = expr()
             if peek() != ('op', ')'):
@@ -288,7 +352,7 @@ def eval_expr(s, lookup, rec):
     v = expr()
     if pos[0] != len(toks):
         raise QasmError('trailing tokens in angle expression %r' % s)
-    return v
+    return v[0]
 
 
 def _snap_rad(a, snap, rec):
@@ -386,8 +450,12 @@ def _ctrl1(g, c):
              'ry': 'cry', 'rz': 'crz', 's': 'cs', 'sdg': 'csdg', 'sx': 'csx', 'cx': 'ccx', 'cz': 'ccz'}
     if name in table:
         return (table[name], (c,) + tuple(qs), angs)
-    if name in ('u', 'u3'):
-        return ('cu3' if name == 'u3' else 'cu', (c,) + tuple(qs), angs + (() if name == 'u3' else (Ang(),)))
+    if name in ('u', 'u3', 'u2'):
+        # OpenQASM 3 stdgates.inc: U(t,f,l) = e^{it/2} * (Qiskit U), u3/u2 = e^{-i(f+l)/2} * (Qiskit U3/U2).  Under
+        # ctrl @ these global phases become relative phases, and Qiskit's importer reads them without the phase, so
+        # the standard and the most common reader disagree: refused (FIX1 / AUD1 V1).
+        raise Unsupported('ctrl @ / negctrl @ over %s: the OpenQASM 3 standard (stdgates.inc phase of U / u3 / u2) and '
+                          'Qiskit read it differently; write cu(theta, phi, lambda, gamma) or cp / crz instead' % name)
     raise Unsupported('ctrl @ is not supported for gate %s' % name)
 
 
@@ -455,7 +523,7 @@ class _Reader:
         return lookup
 
     def value(self, text, env=None):
-        return eval_expr(text, self.lookup_factory(env), self.rec)
+        return eval_expr(text, self.lookup_factory(env), self.rec, self.version or 2)
 
     def ang(self, v):
         return to_ang(v, self.snap, self.rec)
@@ -546,16 +614,30 @@ class _Reader:
         self.params[nm] = ty
 
     def declare_const(self, st):
-        m = re.match(r'(?:const\s+)?(float|int|uint)\s*(?:\[\s*\d+\s*\])?\s+(' + _NAME + r')\s*=\s*(.+)$', st, re.S)
+        m = re.match(r'(?:const\s+)?(float|int|uint)\s*(?:\[\s*(\d+)\s*\])?\s+(' + _NAME + r')\s*=\s*(.+)$', st, re.S)
         if not m:
             raise Unsupported('unsupported declaration (angle[n] values are fixed-point and not read; '
                               'only float / int with an initialiser): %s' % st[:80])
-        if m.group(1) != 'float' and not re.match(r'[-+]?\d+$', m.group(3).strip()):
+        ty, width, nm, init = m.groups()
+        if ty == 'float' and width is not None and int(width) != 64:
+            raise Unsupported('float[%s] is not double precision (its value would be rounded): %s' % (width, st[:80]))
+        if ty != 'float' and not re.match(r'[-+]?\d+$', init.strip()):
             raise Unsupported('int declaration with a non-literal initialiser: %s' % st[:80])
-        nm = m.group(2)
         if nm in self.params or nm in self.consts:
             raise QasmError('name %s declared twice' % nm)
-        self.consts[nm] = self.value(m.group(3))
+        v = self.value(init)
+        if ty == 'float':
+            self.consts[nm] = v
+            return
+        k = int(_numval(v))
+        if width is not None:
+            w = int(width)
+            lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if ty == 'int' else (0, (1 << w) - 1)
+            if not lo <= k <= hi:
+                raise Unsupported('%s[%d] cannot hold %d: %s' % (ty, w, k, st[:80]))
+        elif ty == 'uint' and k < 0:
+            raise Unsupported('uint cannot hold %d: %s' % (k, st[:80]))
+        self.consts[nm] = IntConst(v) if self.version == 3 else v
 
     def define(self, st):
         g = re.match(r'gate\s+(' + _NAME + r')\s*(?:\(([^)]*)\))?\s*([^{]*)\{(.*)\}$', st, re.S)
@@ -751,6 +833,10 @@ class _Reader:
             return [('gphase', (), (self.ang(vals[0]),))]
         if name not in GATES:
             raise Unsupported('unsupported gate: %s' % name)
+        if self.version == 3 and name in ('u', 'u3', 'u2'):
+            # global phase of U / u3 / u2 differs between stdgates.inc and Qiskit (see _ctrl1): counted, and the
+            # report of rot fold then never claims equality including the global phase
+            self.rec['n_phase_convention'] = self.rec.get('n_phase_convention', 0) + 1
         npar, nq = GATES[name]
         if len(vals) != npar or len(qs) != nq:
             raise QasmError('gate %s takes %d angle(s) and %d qubit(s)' % (name, npar, nq))
@@ -816,15 +902,38 @@ def _fmt_float(x):
     return s if '.' in s else s + '.0'
 
 
-def _opaque_text(atom, names):
+def _float_terms(x, max_terms=4):
+    """Exact Fraction x -> list of at most max_terms floats whose EXACT sum is x (greedy: nearest float, then the
+    rest), or None when x is not such a sum (e.g. 1/3, or too many bits)."""
+    out, r = [], Fraction(x)
+    while r and len(out) < max_terms:
+        f = float(r)
+        if f == 0.0 or f != f or abs(f) == float('inf'):
+            return None
+        out.append(f)
+        r -= Fraction(f)
+    return out if not r else None
+
+
+def _sum_text(fl, suffix):
+    """Floats -> '(a + b - c)' with suffix after each term ('*pi'); one term without parentheses."""
+    s = ''
+    for i, f in enumerate(fl):
+        t = _fmt_float(abs(f)) + suffix
+        s = (('-' if f < 0 else '') + t) if i == 0 else s + (' - ' if f < 0 else ' + ') + t
+    return s if len(fl) == 1 else '(' + s + ')'
+
+
+def _opaque_text(atom, names, version=2):
     import sympy
     e = sympy.sympify(atom[2:])
     e = e.subs({sympy.Symbol(k): sympy.Symbol(v) for k, v in names.items()}, simultaneous=True)
-    s = str(e).replace('**', '^')
+    # OpenQASM 2 writes a power as ^; in OpenQASM 3 ^ is XOR, so ** is kept there
+    s = str(e).replace('**', '^') if version == 2 else str(e)
     return s
 
 
-def ang_to_str(A, names=None, exact=False, wrec=None):
+def ang_to_str(A, names=None, exact=False, wrec=None, version=2):
     """Exact angle -> expression text.  names: parameter name -> written name.  See the module docstring."""
     names = names or {}
     terms = []
@@ -832,6 +941,16 @@ def ang_to_str(A, names=None, exact=False, wrec=None):
     def coef_text(c, base):
         num, den = c.numerator, c.denominator
         mag = abs(num)
+        if max(mag, den) > INT_LIMIT:
+            # integer literals above 2**53 are rounded by every standard reader: write the coefficient as an exact
+            # sum of floats (float * base terms) or, if that is impossible, as the nearest float (inexact, recorded)
+            fl = _float_terms(abs(c))
+            if fl is None:
+                fl = [float(abs(c))]
+                if wrec is not None:
+                    wrec['render_err'] = wrec.get('render_err', Fraction(0)) + abs(Fraction(fl[0]) - abs(c))
+                    wrec['n_rendered'] = wrec.get('n_rendered', 0) + 1
+            return num < 0, _sum_text(fl, '*' + base)
         t = base if mag == 1 else '%d*%s' % (mag, base)
         if den != 1:
             t += '/%d' % den
@@ -841,7 +960,7 @@ def ang_to_str(A, names=None, exact=False, wrec=None):
             terms.append(coef_text(A.c[k], names.get(k[2:], k[2:])))
     for k in sorted(A.c):
         if k.startswith('o:'):
-            terms.append(coef_text(A.c[k], '(' + _opaque_text(k, names) + ')'))
+            terms.append(coef_text(A.c[k], '(' + _opaque_text(k, names, version) + ')'))
     if 'pi' in A.c:
         terms.append(coef_text(A.c['pi'], 'pi'))
     r = A.c.get('rad')
@@ -849,10 +968,16 @@ def ang_to_str(A, names=None, exact=False, wrec=None):
         f = float(r)
         if Fraction(f) == r:
             terms.append((r < 0, _fmt_float(abs(f))))
-        elif exact:
-            nu, de = abs(r.numerator), r.denominator
-            # integers above 2**53 are not floats: write them as integer literals (our reader is exact on both)
-            terms.append((r < 0, ('%d.0/%d.0' if max(nu, de) < (1 << 53) else '%d/%d') % (nu, de)))
+        elif exact and (_float_terms(abs(r)) is not None or max(abs(r.numerator), r.denominator) <= INT_LIMIT):
+            # Never `n/d` of integer literals: in OpenQASM 3 that is INTEGER division (FIX1 / AUD1 K1).  An exact
+            # sum of floats (a dyadic value: sums and halves of float angles) or a quotient of two exact float
+            # literals n.0/d.0 (n, d <= 2**53) means the exact value; a standard reader computes it in floating point
+            # (rounding only, as for pi/3).
+            fl = _float_terms(abs(r))
+            if fl is not None:
+                terms.append((r < 0, _sum_text(fl, '')))
+            else:
+                terms.append((r < 0, '%d.0/%d.0' % (abs(r.numerator), r.denominator)))
         else:
             terms.append((f < 0, _fmt_float(abs(f))))
             if wrec is not None:
@@ -896,7 +1021,7 @@ def dumps(circ, version=3, exact=False, wrec=None, allow_free_params=False):
     if circ.measures:
         L.append('creg c[%d];' % circ.ncl if version == 2 else 'bit[%d] c;' % circ.ncl)
     if circ.gphase.c:
-        t = ang_to_str(circ.gphase, names, exact, wrec)
+        t = ang_to_str(circ.gphase, names, exact, wrec, version)
         if version == 3:
             L.append('gphase(%s);' % t)
         else:
@@ -905,7 +1030,7 @@ def dumps(circ, version=3, exact=False, wrec=None, allow_free_params=False):
     for name, qs, angs in circ.gates:
         s = name
         if angs:
-            s += '(' + ', '.join(ang_to_str(a, names, exact, wrec) for a in angs) + ')'
+            s += '(' + ', '.join(ang_to_str(a, names, exact, wrec, version) for a in angs) + ')'
         if name == 'u' and version == 3:
             s = 'U' + s[1:]
         s += ' ' + ', '.join('q[%d]' % q for q in qs) + ';'
