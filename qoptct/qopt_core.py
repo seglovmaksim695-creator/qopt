@@ -306,8 +306,14 @@ def _optimize_hl(names, hl, net=False):
         if sec is None:
             break
         t0 = time.time()
+        ok = None
+        if n > 10:  # exact path-sum proof first (all basis inputs; 0.1-2 s where PyZX/numeric need up to minutes); see qoptct.fast
+            from . import fast as _fast
+            st = _fast._exact_status(sys.modules[__name__], c, names, ref, sec or PROVE_SEC)
+            ok = True if st == "PROVED" else False if st == "REFUTED" else None
         try:
-            ok = limited(sec, prove, c, ref, n)
+            if ok is None:
+                ok = limited(sec, prove, c, ref, n)
         except _TO:
             ok = None
         if ok is None:  # out of reach of PyZX / the numerical check (> 26 qubits or slow): exact path-sum prover
