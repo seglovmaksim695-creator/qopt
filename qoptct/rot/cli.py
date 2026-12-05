@@ -3,8 +3,12 @@
 angles, merge rotations (phase folding), PROVE the written result against the input, write it.
 
 The proof is made on the text that is written: the output file is read back (exact reading, no snapping) and proved
-equal to the input (up to a global phase, reported) with qoptct.rot.sympath.prove.  If the proof does not succeed, the
-INPUT is written to the output path (byte for byte) and the report says so.
+equal to the input (up to a global phase, reported) with qoptct.rot.sympath.prove.  Our reading follows the number
+types of the standard (OpenQASM 3: `/` of two integers is integer division; see qasm.eval_expr).  In addition the
+input and the written output are read a second time by a standard reader (Qiskit, qoptct.rot.stdcheck) and PROVED is
+answered only when both readings agree with ours (gate by gate up to floating-point rounding, or as matrices).  The
+report states `up_to_global_phase` (false only when the global phase is proved equal too).  If the proof or the
+check does not succeed, the INPUT is written to the output path (byte for byte) and the report says why.
 Exit codes: 0 result proved and written; 2 not proved, input written back; 3 usage / input error (nothing written).
 """
 import argparse

@@ -22,7 +22,11 @@ Global phase convention: every gate means the Qiskit matrix of that name (rz(t) 
 Unsupported input (mid-circuit measurement, reset, if, loops, unknown gates, ...) raises Unsupported, never silence.
 Writing: angles are printed as pi-expressions with exact rational coefficients and parameter expressions; a radian
 constant is printed as the float with the same value when it IS a float (exact), otherwise as float(value) with the
-difference added to the writer record (exact=True prints `n.0/d.0`, which this reader reads back exactly).
+difference added to the writer record (exact=True prints an exact sum of floats `(a + b)` or `n.0/d.0` with n, d <= 2**53,
+never `n/d` of integer literals, which is INTEGER division in OpenQASM 3).
+Number types (FIX1): OpenQASM 3 expressions are read by the types of the standard (integer literals are int, `/` of two
+ints is integer division; a non-exact one is refused, see eval_expr); OpenQASM 2 is real arithmetic.  `ctrl @` over
+U / u3 / u2 is refused (the stdgates.inc global phase of these gates becomes a controlled phase; Qiskit ignores it).
 """
 import math
 import re

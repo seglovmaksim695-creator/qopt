@@ -21,6 +21,14 @@ Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.
 * `save_qc` writes Toffoli (`ccx`) gates.
 
 ### Fixed
+* **`qoptct rot fold` / `qoptct dyadic prove` and OpenQASM 3 integer division** (audit AUD1). In OpenQASM 3 `n/d` of two integer
+  literals is integer division (Qiskit reads `7/2` as 3). `rot fold` wrote large exact constants as `n/d` and read them back as exact
+  fractions, so it answered PROVED for a file that every standard reader reads as another circuit; `dyadic prove` read `1/2*pi` as pi/2.
+  Now: OpenQASM 3 angle expressions are read by their types (a non-exact integer quotient, `^` (XOR), integers above 2**53 and
+  `float[32]` are refused as unsupported); the writer never writes `n/d` of integers (exact constants as sums of floats or `n.0/d.0`);
+  `rot fold` reads the input and the written output a second time with Qiskit and answers PROVED only when both readings agree with
+  ours (otherwise the input is written, exit code 2). `ctrl @` over `U` / `u3` / `u2` is refused (the standard and Qiskit differ by a
+  controlled phase). Reports (`optimize`, `rot fold`, the Qiskit plugin) state `up_to_global_phase`.
 * **Memory of the default mode on large circuits.** The resident-size cap of a module child (`call_contrib(max_rss_mb=...)`) measured only
   the direct child, but the exact prover works in grandchild processes: on a 202-qubit adder (`cuccaro_100`) the proof grew to 2-3 GB and the
   whole run was killed from outside after ~16 minutes (and the cap of `--fast` did not work either). The cap now counts the whole process tree
