@@ -44,7 +44,7 @@ def predict_sec(name, gates, n):
     return 0.0 if m is None else m[0] * gates ** m[1] * n ** m[2]
 
 
-SEARCH_SHARE = 0.75       # of the budget for the programs, the rest is for the proofs
+SEARCH_SHARE = 0.85       # of the budget for the programs, the rest is for the proofs (0.1-0.3 s with ref_path up to 30 qubits)
 PATIENCE = int(os.environ.get("QOPT_FAST_PATIENCE", "0"))  # early stop after this many programs in a row with no gain; 0 = off (measured: on = -50% time on small circuits but +3.7% CX)
 MIN_START = 0.25          # do not start a program with less than this many seconds left
 CACHE_VERSION = 1
@@ -59,7 +59,7 @@ def _key(ref, n):
     return hashlib.sha256(json.dumps([n, ref]).encode()).hexdigest()
 
 
-def _exact_status(qc, c, names, ref, seconds):
+def _exact_status(qc, c, names, ref, seconds, ref_path=None):
     """Status string of the exact path-sum prover (qoptct.verify) on candidate c against ref, or None if it is
     not installed / gave no answer.  'PROVED' | 'REFUTED' | 'UNKNOWN' | ..."""
     if not qc.contrib_available("verify") or seconds < 0.5:
@@ -67,8 +67,9 @@ def _exact_status(qc, c, names, ref, seconds):
     import tempfile, shutil
     tmp = Path(tempfile.mkdtemp(prefix="qopt_ref_"))
     try:
-        path = str(tmp / "ref.qc")
-        qc.save_qc(path, names, ref)
+        path = str(Path(ref_path).resolve()) if ref_path else str(tmp / "ref.qc")
+        if not ref_path:
+            qc.save_qc(path, names, ref)
         r, why = qc.call_contrib("verify", "prove", (qc.low_to_qasm(len(names), c), path, False, float(seconds)),
                                  seconds=float(seconds), grace=1.0, max_rss_mb=MAX_PROVER_MB)
         return r.get("status") if isinstance(r, dict) else (None if why is None else "UNKNOWN: " + str(why)[:60])
@@ -76,7 +77,7 @@ def _exact_status(qc, c, names, ref, seconds):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def prove_fast(qc, c, ref, names, deadline):
+def prove_fast(qc, c, ref, names, deadline, ref_path=None):
     """-> (True | False | None, how).  True only for a proof; False = refuted; None = no proof in the time."""
     n = len(names)
     left = lambda: deadline - time.time()
@@ -98,7 +99,7 @@ def prove_fast(qc, c, ref, names, deadline):
 
     if n > EXACT_FIRST_MAX_QUBITS and pyzx(4.0):  # measured: the exact prover needs ~10 s at 66 qubits, PyZX 3 s (when it succeeds)
         return True, "PyZX"
-    st = _exact_status(qc, c, names, ref, max(1.0, left()))
+    st = _exact_status(qc, c, names, ref, max(1.0, left()), ref_path)
     if st == "PROVED":
         return True, "qoptct.verify path-sum"
     if st == "REFUTED":
@@ -116,7 +117,7 @@ def prove_fast(qc, c, ref, names, deadline):
     return None, "no proof in the time budget"
 
 
-def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
+def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None, ref_path=None):
     """-> (ref, best, how).  `how` is None if nothing better than the input was proven (best is then ref)."""
     import sys
     sys.path.insert(0, str(qc.EV))
@@ -134,7 +135,7 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
             d = json.loads(cf.read_text())
             c = [(g, tuple(q)) for g, q in d["circuit"]]
             if d.get("v") == CACHE_VERSION and d.get("budget", 0) >= 0.9 * budget and evo_lib.key(c) <= evo_lib.key(ref):
-                ok, how = prove_fast(qc, c, ref, names, max(deadline, time.time() + 5))
+                ok, how = prove_fast(qc, c, ref, names, max(deadline, time.time() + 5), ref_path)
                 if ok is True:
                     info["cache"] = "hit, proven again: " + how
                     return ref, c, d["how"] + "+cache"
@@ -170,7 +171,7 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
                 idle += 1
             info["programs"].append((nm[6:], round(time.time() - ts, 2), evo_lib.cx(c), evo_lib.tcount(c)))
         except qc._TO:
-            info["programs"].append((nm[6:], "cut at limit")); 
+            info["programs"].append((nm[6:], f"cut at limit after {time.time() - ts:.1f} s"))
         except Exception as e:
             info["programs"].append((nm[6:], f"error {e!r}"[:60]))
     cands.sort(key=lambda x: evo_lib.key(x[1]))
@@ -184,7 +185,7 @@ def fast_unitary(qc, names, hl, budget=None, use_cache=True, info=None):
         seen.add(k)
         if k >= evo_lib.key(ref):
             break  # nothing better than the input among the rest
-        ok, how = prove_fast(qc, c, ref, names, proof_deadline)
+        ok, how = prove_fast(qc, c, ref, names, proof_deadline, ref_path)
         info.setdefault("proofs", []).append((name, ok, how, round(time.time() - t0, 2)))
         if ok is True:
             best_name, best = f"fast:{name}", c

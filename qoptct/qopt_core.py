@@ -239,21 +239,23 @@ def ours_file(path, f):
 def optimize(path, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None,
              use_cache=True):
     names, hl = load_qc(path)
-    return optimize_hl(names, hl, net, cxpass, budget, log, fast=fast, fast_sec=fast_sec, info=info, use_cache=use_cache)
+    return optimize_hl(names, hl, net, cxpass, budget, log, fast=fast, fast_sec=fast_sec, info=info, use_cache=use_cache,
+                       ref_path=path)
 
 
 def optimize_hl(names, hl, net=False, cxpass=False, budget=None, log=None, fast=False, fast_sec=None, info=None,
-                use_cache=True):
+                use_cache=True, ref_path=None):
     """Same as optimize() for a Toffoli-level gate list (used by the Qiskit plugin).
     cxpass=True: also run the optional CX post-pass (qoptct.contrib.cxpass) on the proven result; its output is
     used only if (CX, T) drops, T does not grow and the equality is proven again (prove()).
     fast=True: the --fast search of qoptct.fast (about `fast_sec` seconds, default 10; proven result or the input;
-    no cxpass, no --net); `info` (a dict) receives the stage report."""
+    no cxpass, no --net); `info` (a dict) receives the stage report.
+    ref_path: the .qc file the gate list came from (the exact prover is much faster on it than on a re-written lowered copy)."""
     if fast:
         from . import fast as _fast
-        ref, best, best_name = _fast.fast_unitary(sys.modules[__name__], names, hl, fast_sec, use_cache=use_cache, info=info)
+        ref, best, best_name = _fast.fast_unitary(sys.modules[__name__], names, hl, fast_sec, use_cache=use_cache, info=info, ref_path=ref_path)
         return names, ref, best, best_name
-    names, ref, best, best_name = _optimize_hl(names, hl, net)
+    names, ref, best, best_name = _optimize_hl(names, hl, net, ref_path)
     if cxpass and best_name:
         c = cxpass_unitary(best, ref, len(names), budget or Budget(), log if log is not None else [])
         if c is not None:
@@ -261,7 +263,7 @@ def optimize_hl(names, hl, net=False, cxpass=False, budget=None, log=None, fast=
     return names, ref, best, best_name
 
 
-def _optimize_hl(names, hl, net=False):
+def _optimize_hl(names, hl, net=False, ref_path=None):
     if net:
         require_torch()
     sys.path.insert(0, str(EV))
@@ -309,7 +311,7 @@ def _optimize_hl(names, hl, net=False):
         ok = None
         if n > 10:  # exact path-sum proof first (all basis inputs; 0.1-2 s where PyZX/numeric need up to minutes); see qoptct.fast
             from . import fast as _fast
-            st = _fast._exact_status(sys.modules[__name__], c, names, ref, sec or PROVE_SEC)
+            st = _fast._exact_status(sys.modules[__name__], c, names, ref, sec or PROVE_SEC, ref_path)
             ok = True if st == "PROVED" else False if st == "REFUTED" else None
         try:
             if ok is None:
