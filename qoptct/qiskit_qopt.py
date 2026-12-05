@@ -17,8 +17,9 @@ How the pass works: the circuit is split into maximal runs of consecutive Cliffo
 (h x z s sdg t tdg cx cz ccx ccz, no classical bits). Every run that contains two-qubit (or larger) gates is
 optimized by ``qoptct.optimize_hl`` and replaced only if
 
-* the new run is PROVEN equal to the old one (full unitary up to 10 qubits, otherwise PyZX, then a numerical
-  check up to 26 qubits; see ``qoptct.prove``),
+* the new run is PROVEN equal to the old one: the exact path-sum prover (``qoptct.verify``, all inputs), else PyZX.
+  A numerical check (random states / a floating-point unitary comparison) is NOT a proof; it is accepted only with
+  ``require_proof=False`` and is then reported as ``checked-numeric`` in ``QoptPass.last["verification"]``,
 * it is strictly cheaper by (CX count, T count, size) than the old run written in Clifford+T,
 * every new instruction is allowed by the target / basis gates / coupling map that the pass was given.
 
@@ -85,15 +86,25 @@ class QoptPass(TransformationPass):
         min_multi: runs with fewer multi-qubit gates than this are not touched (default 1).
         cxpass: also run the optional CX post-pass ``qoptct.contrib.cxpass`` on every optimized run (slower;
             a post-pass result is used only if it is proven equal again). Default False.
+        fast: use the ``--fast`` search of qoptct (about ``fast_sec`` work seconds per run, reproducible; default True).
+            ``fast=False`` is the slow default mode of the command line.
+        fast_sec: work budget of the fast search per run (default 8).
+        require_proof: replace a run only if its equality is PROVED (proved-exact / proved-zx); default True.
+            With False a result that passed only a numerical check is replaced too (labelled ``checked-numeric``).
 
     After ``run`` the attribute ``last`` holds a summary: ``runs`` (candidate runs), ``replaced``,
-    ``verified`` (True if at least one run was replaced; every replacement is proven), ``method``,
+    ``verified`` (True if at least one run was replaced), ``verification`` (the weakest check among the replaced runs:
+    proved-exact | proved-zx | checked-numeric; None if nothing was replaced), ``method``,
     ``cx_before``/``cx_after`` and ``t_before``/``t_after`` of the replaced runs, or ``skipped`` with the reason.
     """
 
-    def __init__(self, net=False, target=None, basis_gates=None, coupling_map=None, min_multi=1, cxpass=False):
+    def __init__(self, net=False, target=None, basis_gates=None, coupling_map=None, min_multi=1, cxpass=False,
+                 fast=True, fast_sec=None, require_proof=True):
         super().__init__()
         self.net = net
+        self.fast = bool(fast) and not net and not cxpass  # --fast has no --net / cxpass
+        self.fast_sec = fast_sec
+        self.require_proof = require_proof
         self.cxpass = cxpass
         self.target = target
         self.basis = set(basis_gates) if basis_gates else None
@@ -136,7 +147,7 @@ class QoptPass(TransformationPass):
             return dag
         cand_ids = {id(r) for r in cand}
         out = qc.copy_empty_like()
-        stats = {"runs": len(cand), "replaced": 0, "method": [], "cx_before": 0, "cx_after": 0,
+        stats = {"runs": len(cand), "replaced": 0, "method": [], "labels": [], "cx_before": 0, "cx_after": 0,
                  "t_before": 0, "t_after": 0}
         for r in runs:
             if not isinstance(r, list):
@@ -155,6 +166,10 @@ class QoptPass(TransformationPass):
         if not stats["replaced"]:
             stats["skipped"] = "no proven improvement"
         stats["method"] = ", ".join(m for m in stats["method"] if m) or None
+        weakest = None
+        for lab in stats.pop("labels"):
+            weakest = lab if weakest is None else qoptct._weaker(weakest, lab)
+        stats["verification"] = weakest
         self.last = stats
         if not stats["replaced"]:
             return dag
@@ -167,13 +182,25 @@ class QoptPass(TransformationPass):
         hl = [(ins.operation.name, tuple(loc[q] for q in ins.qubits)) for ins in run]
         n = len(qubits)
         names = [str(i) for i in range(n)]
+        import tempfile, shutil, os
+        tmp = tempfile.mkdtemp(prefix="qopt_plugin_")
+        info = {}
         try:
-            _, ref, best, how = qoptct.optimize_hl(names, hl, self.net, cxpass=self.cxpass)
+            ref_path = os.path.join(tmp, "run.qc")  # the original run: the exact prover is fast on it
+            qoptct.save_qc(ref_path, names, hl)
+            _, ref, best, how = qoptct.optimize_hl(names, hl, self.net, cxpass=self.cxpass, fast=self.fast,
+                                                   fast_sec=self.fast_sec, info=info, ref_path=ref_path,
+                                                   require_proof=self.require_proof, use_cache=False)
         except ImportError:
             raise
         except Exception:  # never break a transpilation: keep the run as it is
             return None
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
         if how is None:
+            return None
+        label = info.get("verification") or "checked-numeric"
+        if self.require_proof and not qoptct.is_proof(label):
             return None
         old_low = [(g, tuple(q)) for g, q in ref]
         if _cost(best) >= _cost(old_low):
@@ -195,7 +222,7 @@ class QoptPass(TransformationPass):
                 return None
             phase = cmath.phase(ov)
         cb, tb, _ = _cost(old_low); ca, ta, _ = _cost(best)
-        stats["replaced"] += 1; stats["method"].append(how)
+        stats["replaced"] += 1; stats["method"].append(how); stats["labels"].append(label)
         stats["cx_before"] += cb; stats["cx_after"] += ca; stats["t_before"] += tb; stats["t_after"] += ta
         return ops, phase
 

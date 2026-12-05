@@ -170,7 +170,7 @@ def save_qc(path, names, circ):
             if g in ("z", "cz", "ccz"):  # .qc: Z with 1-3 qubits (read back by load_qc)
                 f.write("Z " + " ".join(names[i] for i in q))
             else:
-                f.write(("tof " + " ".join(names[i] for i in q)) if g == "cx" else (OUT[g] + " " + names[q[0]]))
+                f.write(("tof " + " ".join(names[i] for i in q)) if g in ("cx", "ccx") else (OUT[g] + " " + names[q[0]]))
             f.write("\n")
         f.write("END\n")
 
