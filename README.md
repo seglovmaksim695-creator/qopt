@@ -68,7 +68,7 @@ Python: `import qoptct; names, ref, best, how = qoptct.optimize("X.qc")`.
 | option | meaning |
 |---|---|
 | `--mode cx` (default) | unitary output, minimum CX; checked against the input (report field `verification`), otherwise the input is returned. Written as `.qc`, or as OpenQASM 3 if the `-o` file name ends in `.qasm` |
-| `--fast` | the fast unitary search of 0.9 (see "Speed modes"): the same output for the same input on any machine load |
+| `--fast` | the fast unitary search of 0.9 (see "Speed modes"): the same output for the same input on any machine load (unless an emergency wall-clock cap fires, e.g. the process is suspended for longer than 6 x the budget; the report then says `fast.reproducible: false`) |
 | `--fast-sec S` | work budget of `--fast` (default 8 model seconds; not the wall clock) |
 | `--fast-clock` | `--fast` with the budget counted by the wall clock (0.8-dev behaviour: the result depends on the load) |
 | `--mode balanced` | measurement-based output (OpenQASM 3) with lower T and CX ≤ `--cx-factor` (1.5) × unitary CX, if one is found and verified |
@@ -108,7 +108,7 @@ REFUTED). `python -m qoptct.verify` uses the same codes.
 
 | mode | what it does | 23 Amy benchmarks (`bench_qc`), sum | when to use it |
 |---|---|---|---|
-| `--fast` | a cheap subset of the portfolio (best gain per second first), the exact prover first, no CX post-pass; budget `--fast-sec 8` in *work* seconds, so the same input gives the same output (byte for byte) on an idle and on a loaded machine | CX 1933, T 1687, 141 s CPU in total (at most ~35 s per circuit on a loaded Mac) | default for the Qiskit plugin and for interactive use |
+| `--fast` | a cheap subset of the portfolio (best gain per second first), the exact prover first, no CX post-pass; budget `--fast-sec 8` in *work* seconds, so the same input gives the same output (byte for byte) on an idle and on a loaded machine (emergency wall-clock cap: 6 x the budget; if it fires, `fast.reproducible: false`) | CX 1933, T 1687, 141 s CPU in total (at most ~35 s per circuit on a loaded Mac) | default for the Qiskit plugin and for interactive use |
 | default (`--mode cx`) | all 13 programs of the portfolio (120 s each at most), the exact prover, then the CX post-pass | CX 1855, T 1683, 698 s CPU | when time does not matter |
 | `--deep` | not implemented in 0.9 (planned: the default mode with the programs in parallel and repetition until no gain) | - | - |
 | `--fast --fast-clock` | `--fast` with the budget counted by the wall clock (the result depends on the load) | CX 1951, T 1687, 113 s | only to reproduce 0.8-dev numbers |
