@@ -309,7 +309,8 @@ qoptct hw --backend fake_torino in.qasm -o out.qasm --report out.json
 ```
 ```python
 from qoptct.hw import compile_hw
-r = compile_hw(qc, "fake_torino", seeds=range(5), seconds=20)
+r = compile_hw(qc, "fake_torino")                    # fast mode (default); mode="deep" for the slow search
+r.verification                                        # proved-qcec | checked-numeric
 r.circuit, r.init_map, r.final_map, r.metrics["twoq"], r.metrics["fid"], r.strategy, r.verified
 ```
 
@@ -322,13 +323,65 @@ commutation-aware dependencies (all gates that may legally come next are in the 
 merged block: +0, +1 or +3 native gates), "floating" blocks (a block stays mergeable while only gates that commute
 with it pass over its wires) and a mirror rule (right after a gate, swap its pair if that helps), plus line layouts on
 low-error paths and a final move of the used region to the best-calibrated isomorphic region of the device.
-Every returned circuit is checked against the input with the qubit maps taken into account (state-vector test on
-random product states, up to 26 used qubits). Nothing is ever submitted to IBM; `scripts/hw_real_run.py` prepares one
+Every returned circuit is checked against the input with the qubit maps taken into account (formal QCEC check up to
+12 used qubits, otherwise a state-vector test on random product states up to 26 used qubits; labels below). Nothing is ever submitted to IBM; `scripts/hw_real_run.py` prepares one
 short real run and refuses to submit without `--submit` and `QOPT_ALLOW_REAL=1`.
 
 The portfolio keeps the Qiskit candidate wherever the qoptct one is worse by the metric, so the result is never worse
 than Qiskit level 3 by that metric. All fidelity numbers are model estimates from the chip model and a calibration
 snapshot (fake backends); only the small real-chip check below was measured. Check against real runs: on 8 real IBM jobs (ibm_fez, ibm_marrakesh; 286 result rows, one calibration snapshot per chip) the calibration estimate understated the error by a factor of about 1.6 (1.6-1.7 for the models compared). As a tool for a preliminary choice between variants it is useful: it ordered 93.7 % of the distinguishable pairs correctly (100 % on Fez, 76.4 % on Marrakesh, where only 6 tasks were available). The absolute fidelity numbers must not be trusted. A fitted correction factor exists but did not pass the accuracy criterion and is not built into the code.
+
+### Hardware mode in 0.11: what "better" means, and how it is checked
+
+**Default is the fast mode** (`qoptct hw IN.qasm`, `compile_hw(qc, backend)`): a reproducible work budget instead of the clock
+(Qiskit O3 on 3 seeds, a router search of 4 model seconds per logical variant, qoptct's logical step in its own fast mode); the
+median time per circuit was 7-11 s on a busy Mac (benchmark below, including the check). The same input gives the same circuit
+(`HwResult.reproducible`, `reproducible: true` in the report); an emergency wall-clock cap (router, region search, logical step)
+sets it to `false`. `--deep` (`mode="deep"`) keeps the old wall-clock budgets (5 seeds, 20 s per variant, 60 s logical step).
+
+**Every result is checked, and the label says how.** The returned circuit is compared with the input *with the qubit layout and the
+output permutation* (ancilla qubits that carry no logical qubit must start and end in |0>):
+
+| label (`HwResult.verification`) | meaning |
+|---|---|
+| `proved-qcec` | MQT QCEC (decision diagrams / ZX) says equivalent, up to a global phase, for **all** inputs; up to 12 used qubits. ECR/CZ/SX/RZ are first rewritten exactly to {u, cx, swap}, because QCEC does not know ECR. QCEC works with floating-point diagrams: a formal method, not exact arithmetic like `proved-exact` |
+| `checked-numeric` | QCEC gave no answer or more than 12 used qubits: random product states on the used qubits (up to 26), a numerical check, **not** a proof |
+| `unverified` | nothing could be checked: **no result is returned** (exit code 3), unless `--allow-unverified` (then the Qiskit result, exit 2) |
+
+A candidate that fails the check is dropped (`HwResult.refuted`). `--require-proof` accepts `proved-*` only.
+
+**"Better" is a statement about a model, not about the real chip.** The fidelity is the product of gate, readout and idle (T1/T2)
+terms from one calibration snapshot of a fake backend (`qoptct.hw.metrics`); the real-chip check above measured only 0-5 % gain, and the
+estimate is optimistic. qoptct maximises exactly this number (it is the objective of the portfolio), so the fidelity column is the
+metric that qoptct optimises itself; the number of two-qubit gates, the two-qubit depth and the duration are by-products and are
+reported separately. Nothing was run on IBM.
+
+**Fair comparison.** Qiskit O3 (10 seeds, best by the model fidelity) and TKET (pytket-qiskit's default IBM pass, levels 2 and 3) are
+shown twice: as they come, and with the same region polish that qoptct uses (`relocate`: the circuit is moved to the isomorphic
+region of the chip with the best exact expected fidelity; the competitors get it for every seed / level). Circuits: the 28 circuits of
+the earlier measurement, chosen before any run (12 Amy benchmarks, 16 MQT Bench 2.4.0). Chips: `fake_kolkata` (CX), `fake_torino` (CZ),
+`fake_sherbrooke` and `fake_brisbane` (ECR; two different calibration snapshots of the same chip family). Win = more than 1 %
+higher model fidelity (for 2q gates, depth, duration: strictly smaller). Rows that were not verified are excluded.
+
+| chip (snapshot) | competitors | model fidelity W/T/L (median ours/best other) | 2q gates W/T/L (median) | 2q depth W/T/L (median) | duration W/T/L (median) | time of qoptct per circuit, median / max s |
+|---|---|---|---|---|---|---|
+| kolkata | Qiskit O3 x10, TKET as they come | 25/3/0 (1.35) | 23/4/1 (0.76) | 24/3/1 (0.75) | 25/1/2 (0.78) | 7.6 / 79 |
+| kolkata | Qiskit O3 x10, TKET + same region polish | 24/4/0 (1.26) | 22/5/1 (0.81) | 23/5/0 (0.74) | 19/4/5 (0.88) | 7.6 / 79 |
+| torino | Qiskit O3 x10, TKET as they come | 28/0/0 (1.30) | 23/4/1 (0.78) | 23/1/4 (0.78) | 23/0/5 (0.76) | 7.0 / 96 |
+| torino | Qiskit O3 x10, TKET + same region polish | 25/2/1 (1.15) | 24/3/1 (0.80) | 24/1/3 (0.78) | 22/1/5 (0.78) | 7.0 / 96 |
+| sherbrooke | Qiskit O3 x10, TKET as they come | 28/0/0 (1.79) | 24/3/1 (0.77) | 23/3/2 (0.72) | 24/0/4 (0.76) | 10.5 / 120 |
+| sherbrooke | Qiskit O3 x10, TKET + same region polish | 24/2/2 (1.27) | 22/2/4 (0.81) | 22/2/4 (0.75) | 23/0/5 (0.78) | 10.5 / 120 |
+| brisbane | Qiskit O3 x10, TKET as they come | 28/0/0 (1.69) | 24/3/1 (0.77) | 25/2/1 (0.76) | 26/0/2 (0.78) | 11.2 / 84 |
+| brisbane | Qiskit O3 x10, TKET + same region polish | 24/3/1 (1.40) | 22/3/3 (0.77) | 22/4/2 (0.73) | 23/2/3 (0.74) | 11.2 / 84 |
+
+W/T/L = qoptct wins / ties / loses over the 28 circuits (rows that could not be verified are excluded: TKET on graphstate_16 / torino). Ratio < 1 is better for gates, depth and duration; > 1 for fidelity. The time column includes the equivalence check and was measured on a busy Mac (load 5-10); the maximum comes from the circuits with 500-800 two-qubit gates (grover_6, qwalk_5, randomcircuit_10), where the logical step hit its wall cap and the result is flagged not reproducible.
+
+**Where qoptct loses** (details in `work/HW2/tables.md`): `randomcircuit_10` and `vqe_two_local_6` (a few more two-qubit gates than the best competitor with the polish), `qwalk_5` and `csla_mux_3` on some snapshots, `wstate_16` / `mod5_4` in duration on some chips. With the polish the fidelity advantage shrinks from a median of 1.3-1.8 to 1.15-1.40: part of the earlier advantage was the region choice, which the competitors did not have.
+
+Reproducibility check: 7 circuits compiled twice gave identical circuits (`work/HW2/logs/repro.txt`).
+
+Repeat: `PYTHONPATH=work/HW2/repo:work/HW2 python work/HW2/hw2_bench.py fake_kolkata results/kolkata`, then `python work/HW2/analyze.py kolkata torino sherbrooke brisbane`
+(raw data, settings and per-circuit tables: `work/HW2/`).
 
 Results on 76 algorithmic circuits (4-30 qubits), methods, the comparison with Qiskit level 3 and tket, the noisy
 simulation and the limitations are in [`docs/HW.md`](docs/HW.md). Those gains are model figures (fake backends); on a
