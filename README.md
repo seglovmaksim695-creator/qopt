@@ -170,7 +170,7 @@ circuit** of |our angle − Qiskit's angle| (modulo 2π) is at most 1e-9 rad —
 PROVED therefore means: the circuit Qiskit reads from the file and the proved circuit differ by at most 1e-9 in operator norm
 (up to the global phase, unless the report says the phase was checked too); for circuits without angles they are the same circuit.
 Every report of `rot fold`, `dyadic prove` and `qoptct prove` carries `reader_discrepancy`: a strict upper bound (radians) of that
-difference for the file(s) of the answer. **The ordinary PROVED allows it up to 1e-9 per circuit; the eps status does not** (next section).
+difference for the file(s) of the answer (`qoptct prove` / `kprove` read only angle-free gates: the difference is 0 there). **The ordinary PROVED allows it up to 1e-9 per circuit; the eps status does not** (next section).
 
 The answer is UNKNOWN / NOT PROVED (never PROVED), with the reason, when:
 * an angle expression has a number or an intermediate value above 2^20, a function (sin, cos, sqrt, exp, ...), a division by π

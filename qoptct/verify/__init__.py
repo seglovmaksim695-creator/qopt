@@ -81,9 +81,6 @@ def prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0, use_qcec=Tru
                 from ..stdgate import check, from_verify
                 sg = check(txt, lambda: from_verify(N, nb, ops), angle_free_fallback=True)
                 out['standard_reader'] = {k: sg[k] for k in ('agree', 'method', 'reader', 'why')}
-                # FIX5 (AUD5 H1): strict upper bound (rad) of our reading vs the standard reader's; None: not available
-                from ..rot.epsilon import upper_float
-                out['reader_discrepancy'] = None if sg.get('discrepancy') is None else upper_float(sg['discrepancy'])
                 if not sg['agree']:
                     out.update(method='standard-reader',
                                detail='our reading is not confirmed by a standard reader: %s' % sg['why'])
