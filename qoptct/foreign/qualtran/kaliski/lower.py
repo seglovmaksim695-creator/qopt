@@ -22,6 +22,7 @@ from ..bridge.fredkin_rule import FredkinRules
 from ..bridge.qualtran_layout import AtomExpansion
 from ..bridge.rules import translate
 from qoptct.verify.compose.lift import lift, K_X, K_CX, K_AND, K_ERASE
+from qoptct.qsource import QasmText
 
 BIG = 10 ** 9
 
@@ -47,7 +48,7 @@ def lower_full(bloq):
     low = lower_graph(bloq, max_leaves=BIG, max_nodes=BIG, extra_atom_rule=book.chain_with_basis_and_a1)
     prog = translate(low, low['inputs'], low['outputs'])
     binding = book.bind(low, prog)
-    return lift(prog['qasm']), low, prog, binding
+    return lift(QasmText(prog['qasm'])), low, prog, binding
 
 
 def piece_interface(low, prog):
@@ -155,7 +156,7 @@ class Composed:
         freew = sorted({q for w in top['inputs'].values() for q in w} |
                        {q for lf in top['leaves'] if lf['name'] == 'macro' for q in lf['qubits']})
         tprog = translate(dict(nq=top['nq'], leaves=leaves), {'all': freew}, {'all': freew})
-        TL = lift(tprog['qasm'])
+        TL = lift(QasmText(tprog['qasm']))
         need(TL.n == len(tprog['ops']), 'top lift')
         starts = [row['logical_start'] for row in tprog['trace']] + [len(tprog['ops'])]
         self.nsrc = top['nq']

@@ -568,13 +568,13 @@ _CALL = re.compile(r'^(?P<mods>(?:\s*(?:ctrl|negctrl|inv|pow)\s*(?:\(\s*[^)]*\))
 
 
 def parse_qasm(text, std_check=True):
-    """OpenQASM 2.0 / 3 subset (text or a path ending in .qasm) -> DCircuit.  Supported: qreg/qubit declarations
+    """OpenQASM 2.0 / 3 subset (the TEXT; FIX3: never a path -- read files with qoptct.qsource.read_source) -> DCircuit.
+    Supported: qreg/qubit declarations
     (registers are concatenated in order), gate calls with angle expressions, `gate` definitions (expanded), gphase,
     the modifiers ctrl / ctrl(k) / negctrl on x, z and phase gates; barrier, creg/bit and include are ignored.
     measure, reset, if, loops, inv/pow modifiers, opaque gates and other statements raise Unsupported."""
-    if '\n' not in text and text.strip().endswith(('.qasm', '.qasm3', '.txt')):
-        with open(text.strip()) as f:
-            text = f.read()
+    if not isinstance(text, str):
+        raise TypeError('parse_qasm takes the OpenQASM text (read a file with qoptct.qsource.read_source)')
     regs, N = {}, 0
     defs = {}
     ops, gph = [], []

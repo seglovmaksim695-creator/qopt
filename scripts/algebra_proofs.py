@@ -114,9 +114,10 @@ def run_job(job):
         r = dict(status=r['status'], detail=str(r.get('detail'))[:160], time=round(time.time() - t1, 2),
                  counts=dict(AND=c.counts()['AND'], qubits=c.num_qubits))
     else:
+        from qoptct.qsource import QasmText
         text = A.ops_to_qasm(N, ops)                 # through the text: the strict parser is part of the proof
         t1 = time.time()
-        r = A.aprove(text, spec, budget_sec=job.get('budget', 1800))
+        r = A.aprove(QasmText(text), spec, budget_sec=job.get('budget', 1800))
         r['time'] = round(time.time() - t1, 2)
         r['detail'] = r.get('detail', '')[:200]
     r['build_time'] = round(tb, 2)

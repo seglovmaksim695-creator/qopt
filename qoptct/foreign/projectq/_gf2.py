@@ -209,8 +209,9 @@ def check_gf2_mul(lg, m, poly, pin=None):
     if not lg.is_classical():
         return dict(out, status='UNKNOWN', detail='the program is not an x/cx/and/erase program')
     from ...verify.exact2 import prove_degree2
-    qasm = lg.qasm()
-    ref = reference_text(lg, m, poly, pin)
+    from ...qsource import QasmText
+    qasm = QasmText(lg.qasm())
+    ref = QasmText(reference_text(lg, m, poly, pin))
     try:
         r = prove_degree2(qasm, ref, clean=True)
     except Exception as e:  # noqa: BLE001 - never an exception to the caller

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """qoptct.verify -- exact and fast verification of qoptct circuits against their .qc reference.
 
-    prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0)
+    prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0)    # a path is read as a file (see _parse.QasmFile)
+    prove_text(qasm_text, ref_qc_path, ...)                            # explicit OpenQASM text
         -> {"status": "PROVED" | "REFUTED" | "UNKNOWN", "method": str, "detail": str, ...}
 
 PROVED means: for EVERY basis input and EVERY combination of measurement outcomes, each branch of the circuit equals
@@ -22,7 +23,7 @@ from .branchsim import check_sparse, confirm_branch
 from .dense import check_dense
 from .qcec import check_qcec, available as qcec_available
 
-__all__ = ['prove', 'quick_check', 'check_dense', 'check_sparse', 'check_big', 'check_qcec', 'qcec_available',
+__all__ = ['prove', 'prove_text', 'quick_check', 'check_dense', 'check_sparse', 'check_big', 'check_qcec', 'qcec_available',
            'confirm_branch', 'main_prove']
 
 STATUSES = ('PROVED', 'REFUTED', 'UNKNOWN')
@@ -57,7 +58,8 @@ def _detail_of(r):
 
 
 def prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0, use_qcec=True, max_width=22, std_gate=True):
-    """Exact equivalence check of a qoptct OpenQASM 3 circuit (text or path) against a .qc reference.
+    """Exact equivalence check of a qoptct OpenQASM 3 circuit (path, or text: see _parse.QasmFile; prove_text for
+    explicit text) against a .qc reference.
     std_gate (default True): the text must be read the same way by a standard reader (qoptct.stdgate), else UNKNOWN.
     budget_sec: wall-clock limit for the whole call (None = no limit, runs in-process). The prover runs in a separate
     Python process that is killed at the limit. max_width bounds the trace-miter tables (2^w * 32 bytes each;
@@ -121,6 +123,14 @@ def prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0, use_qcec=Tru
         out.update(method='error', detail='%s: %s' % (type(e).__name__, e))
     out['time'] = round(time.time() - t0, 2)
     return out
+
+
+def prove_text(qasm_text, ref_qc_path, clean=False, budget_sec=120.0, use_qcec=True, max_width=22, std_gate=True):
+    """prove() of explicit OpenQASM TEXT (FIX3): the string is always the circuit text, never a path, whatever it
+    contains (callers through JSON, e.g. `qoptct prove` via qopt_core.call_contrib, cannot pass a QasmText)."""
+    from ..qsource import QasmText
+    return prove(QasmText(qasm_text), ref_qc_path, clean=clean, budget_sec=budget_sec, use_qcec=use_qcec,
+                 max_width=max_width, std_gate=std_gate)
 
 
 def check_big(qasm_or_path, ref_qc_path, x_trials=4, m_trials=4, seed=1, cap=2048):

@@ -1339,7 +1339,8 @@ def prove_cmd(circuit, ref, clean=False, budget=PROVE_SEC):
             sys.path.insert(0, str(EV))
         import evo_lib
         text = low_to_qasm(len(names), evo_lib.lower_std(hl))
-    r, err = call_contrib("verify", "prove", (text, str(Path(ref).resolve()), bool(clean), float(budget)),
+    # FIX3: explicit text (prove_text): the content of the file is never taken as a path name
+    r, err = call_contrib("verify", "prove_text", (text, str(Path(ref).resolve()), bool(clean), float(budget)),
                           seconds=float(budget))
     if err or not isinstance(r, dict):
         return {"status": "UNKNOWN", "method": "error", "detail": str(err or "bad result")[:300]}

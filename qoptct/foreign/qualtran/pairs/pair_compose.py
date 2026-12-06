@@ -12,6 +12,7 @@ from qoptct.foreign.qualtran.bridge.from_qualtran import lower_graph
 from qoptct.foreign.qualtran.bridge.fredkin_rule import FredkinRules
 from qoptct.foreign.qualtran.bridge.rules import translate
 from qoptct.verify.compose.lift import lift
+from qoptct.qsource import QasmText
 from qoptct.foreign.qualtran.kaliski.lower import (BIG, LowerError as CErr, need, lower_full, piece_interface,
                                                    macro_leaf)
 from . import mirror as M
@@ -67,7 +68,7 @@ class PairComposed:
         freew = sorted({q for w in top['inputs'].values() for q in w} |
                        {q for lf in top['leaves'] if lf['name'] == 'macro' for q in lf['qubits']})
         tprog = translate(dict(nq=top['nq'], leaves=leaves), {'all': freew}, {'all': freew})
-        TL = lift(tprog['qasm'])
+        TL = lift(QasmText(tprog['qasm']))
         need(TL.n == len(tprog['ops']), 'top lift')
         starts = [row['logical_start'] for row in tprog['trace']] + [len(tprog['ops'])]
         self.nsrc = top['nq']

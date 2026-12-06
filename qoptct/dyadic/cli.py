@@ -53,12 +53,13 @@ def main(argv=None):
         return 0 if es else 4
     from . import NotDyadic, QFTSpec, Unsupported, parse_qasm, prove_qasm
     from .api import prove_spec
+    from ..qsource import read_source
     phase = 'exact' if a.exact_phase else 'global'
     try:
         if a.reference:
             r = prove_qasm(a.circuit, a.reference, phase=phase, budget_sec=a.budget)
         else:
-            c = parse_qasm(open(a.circuit, encoding='utf8').read() if '\n' not in a.circuit else a.circuit)
+            c = parse_qasm(read_source(a.circuit, 'circuit'))   # FIX3: always the file's content
             from .circuit import exact_phase_problem
             if phase == 'exact' and exact_phase_problem(c):
                 raise Unsupported('--exact-phase: %s' % exact_phase_problem(c))

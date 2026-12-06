@@ -34,7 +34,14 @@ def main_prove(argv=None):
         a = ap.parse_args(argv)
     except SystemExit as e:
         return 3 if e.code else 0
-    r = prove(a.qasm, a.qc, clean=a.clean, budget_sec=a.budget or None, use_qcec=not a.no_qcec)
+    # FIX3 (AUD3 H6): the circuit file is read once, here; prover, gate and quick check get exactly this text
+    from ..qsource import QasmText, read_source
+    try:
+        src = QasmText(read_source(a.qasm, 'circuit'))
+    except (OSError, UnicodeDecodeError) as e:
+        print('error: %s' % e, file=sys.stderr)
+        return 3
+    r = prove(src, a.qc, clean=a.clean, budget_sec=a.budget or None, use_qcec=not a.no_qcec)
     det = str(r.get('detail', ''))
     if r['status'] == 'UNKNOWN' and (r.get('method') == 'parse' or 'unsupported gate' in det):
         # input error (missing file, malformed circuit): exit code 3, as for a usage error -- never 1 (REFUTED)
@@ -43,7 +50,7 @@ def main_prove(argv=None):
         print('error: ' + det, file=sys.stderr)
         return 3
     if a.quick:
-        q = quick_check(a.qasm, a.qc, clean=a.clean)
+        q = quick_check(src, a.qc, clean=a.clean)
         r['quick'] = {k: q.get(k) for k in ('ok', 'F', 'engine', 'error', 'sampled') if k in q}
     if a.json:
         print(json.dumps(r, default=str))

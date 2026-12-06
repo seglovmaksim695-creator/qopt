@@ -15,6 +15,7 @@ import random
 from fractions import Fraction
 
 import pytest
+from qoptct.qsource import QasmText as QT
 
 from qoptct.dyadic import (DCircuit, Pi, prove_equal, prove_spec, prove_qasm, parse_qasm, QFTSpec, ArithSpec,
                                   PermutationSpec, adder_spec, const_adder_spec, multiplier_spec, NotDyadic)
@@ -98,15 +99,15 @@ barrier a[0], b[0];
     c = parse_qasm(txt)
     assert c.n == 3 and [o[0] for o in c.ops] == ['cp', 'h', 'cu1', 'u3']
     assert c.ops[0][2] == (Fraction(1, 4),)
-    r = prove_qasm(txt, txt)
+    r = prove_qasm(QT(txt), QT(txt))
     assert r['verdict'] == 'PROVED'
     for bad in ('OPENQASM 3.0;\nqubit[1] q;\nbit[1] c;\nc[0] = measure q[0];\n',
                 'OPENQASM 3.0;\nqubit[1] q;\nreset q[0];\n',
                 'OPENQASM 3.0;\nqubit[1] q;\nrz(0.1) q[0];\n',
                 'OPENQASM 3.0;\nqubit[2] q;\nch q[0], q[1];\n'):
-        r = prove_qasm(bad, 'OPENQASM 3.0;\nqubit[2] q;\n')
+        r = prove_qasm(QT(bad), QT('OPENQASM 3.0;\nqubit[2] q;\n'))
         assert r['verdict'] == 'UNKNOWN', (bad, r)
-    r = prove_qasm('OPENQASM 3.0;\nqubit[1] q;\nh q[3];\n', 'OPENQASM 3.0;\nqubit[1] q;\n')
+    r = prove_qasm(QT('OPENQASM 3.0;\nqubit[1] q;\nh q[3];\n'), QT('OPENQASM 3.0;\nqubit[1] q;\n'))
     assert r['verdict'] == 'ERROR'
 
 
@@ -436,7 +437,7 @@ def test_audit_circuits_not_proved():
     if not os.path.isdir(audit):
         pytest.skip('audit data not present')
     for name in ('hole1_mirror', 'hole2_virtual_carry'):
-        r = prove_qasm(os.path.join(audit, name + '.qasm'), 'OPENQASM 3.0;\nqubit[1] q;\n')
+        r = prove_qasm(os.path.join(audit, name + '.qasm'), QT('OPENQASM 3.0;\nqubit[1] q;\n'))
         assert r['verdict'] != 'PROVED'
 
 

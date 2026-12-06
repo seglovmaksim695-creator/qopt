@@ -2297,7 +2297,7 @@ def _peak_mb():
 
 
 def aprove(qasm, spec, budget_sec=600.0):
-    """Word-level exact proof.  qasm: path or OpenQASM text; spec: dict or path of a JSON file:
+    """Word-level exact proof.  qasm: path (always read as a file) or qoptct.qsource.QasmText; spec: dict or path of a JSON file:
         {"inputs":  {"x": [wires], "y": [wires]},          free input words (LSB first); all other wires start |0>
          "outputs": {"out": [wires]},                      words read at the end
          "claims":  ["out == x*y"],                        integer identities / inequalities over these words
@@ -2308,9 +2308,12 @@ def aprove(qasm, spec, budget_sec=600.0):
     method='algebra', detail, time, counts, stats, peak_mb)."""
     t0 = time.time()
     try:
-        text = qasm if ('\n' in qasm) else open(qasm).read()
+        # FIX3 (AUD3 H6): a path is always read as a file; text only as qoptct.qsource.QasmText.  The gate below and
+        # the prover both use this one text.
+        from ..qsource import read_source
+        text = read_source(qasm, 'circuit')
         N, ops = parse_strict(text)
-    except (ParseError, OSError) as ex:
+    except (ParseError, OSError, TypeError, UnicodeDecodeError) as ex:
         return dict(status='ERROR', method='algebra', detail='algebra engine does not apply: %s' % ex,
                     time=round(time.time() - t0, 2))
     # FIX2: PROVED only for the circuit a standard reader sees in this text (qoptct.stdgate).  Our reading is the op

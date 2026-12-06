@@ -2,7 +2,7 @@
 """qoptct.verify.compose -- compositional verification of large reversible arithmetic circuits on logical ANDs
 (Gidney 2018) with measurement-based erasure; first client: the Kaliski modular inversion at full size (n = 256).
 
-    r = verify_kaliski(qasm, p, reduction='generic', clean=False)      # qasm: path or text
+    r = verify_kaliski(qasm, p, reduction='generic', clean=False)      # qasm: path, or QasmText(text)
     r['status']   'PROVED' | 'REFUTED' | 'UNKNOWN'
     python -m qoptct.verify.compose gen    --prime secp256k1 --reduction special --clean -o DIR
     python -m qoptct.verify.compose verify --prime secp256k1 --reduction special --clean DIR/....qasm
@@ -258,7 +258,7 @@ def _refute(L, p, n, clean, out, count, seed=7):
 
 def verify_kaliski(qasm, p, reduction='generic', clean=False, hints=None, lifted=None, refute_samples=64,
                    test_samples=128, progress=None):
-    """Compositional proof that the OpenQASM circuit `qasm` (path or text) is the Kaliski inversion for the odd
+    """Compositional proof that the OpenQASM circuit `qasm` (a path, always read as a file; or qoptct.qsource.QasmText) is the Kaliski inversion for the odd
     prime p (n = p.bit_length(); wires 0..n-1 hold x in [1, p), all other wires |0>):
       clean=False: the wires r['out'] end with -x^{-1} 2^{2n} mod p, r['u'] with 1, r['v'] with 0 (other wires:
                    garbage), every AND target was |0>, every measurement-based erasure is exact (no phase);

@@ -15,7 +15,8 @@ circuit.  `check(text, ours)` therefore
      Qiskit's own importer is built on) is used instead, with the operator precedence of the standard;
   3. compares both readings: the same sequence of primitives (h, x, cx, swap, phase of a product of wires, global phase;
      qoptct.rot.circuit.expand of the same gate tables) on the same wires, measurements and conditions; every angle
-     with an ABSOLUTE tolerance (ANGLE_TOL radians, modulo 2*pi; the difference is computed exactly, not in floats).
+     with an ABSOLUTE tolerance for the whole circuit (the sum over all angles of the differences, modulo 2*pi,
+     must be <= ANGLE_TOL radians; the differences are computed exactly, not in floats).
      If the structures differ: matrices (Qiskit Operator) at most MAX_DENSE qubits, unitary programs only.
      Anything else is "not confirmed".
 The answer is a dict(agree, phase_agree, method, reader, why).  agree=False means: the command must not answer PROVED.
@@ -25,11 +26,13 @@ import re
 from fractions import Fraction
 
 __all__ = ['Refused', 'Program', 'scan_angles', 'qiskit_read', 'flatten', 'check', 'from_rot', 'from_dyadic',
-           'from_verify', 'LIMIT', 'ANGLE_TOL', 'MAX_DENSE']
+           'from_verify', 'LIMIT', 'ANGLE_TOL', 'MAX_DENSE', 'DENSE_ATOL', 'angle_diff', 'angle_close']
 
 LIMIT = 1 << 20          # largest magnitude of a number or an intermediate value in an angle expression
-ANGLE_TOL = 1e-9         # absolute tolerance (radians) between our exact angle and the float of the standard reader
+ANGLE_TOL = 1e-9         # absolute tolerance (radians) for the WHOLE circuit: sum over all angles of |our exact
+                         # angle - the float of the standard reader| (FIX3, AUD3 H7; it was per angle)
 MAX_DENSE = 10           # matrix comparison only up to this many qubits
+DENSE_ATOL = 1e-9        # matrix comparison: largest |entry difference| (absolute, no relative tolerance)
 _PI = Fraction('3.14159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706798')
 _TWO_PI = 2 * _PI
 
@@ -560,51 +563,64 @@ def from_openqasm3_ast(text):
 
 
 # ============================================================================================ 3. comparison
-def angle_close(A, B, tol=ANGLE_TOL, periodic=True):
-    """Exact difference A - B (Ang); constant part reduced modulo 2*pi (periodic) and compared ABSOLUTELY with tol,
-    parameter coefficients compared absolutely.  -> True / False, or None when an opaque atom differs."""
+def angle_diff(A, B, periodic=True):
+    """Exact size of the difference A - B (Ang): |constant part reduced modulo 2*pi (periodic)| plus the sum of
+    |coefficient differences| of the parameters (Fraction, radians), or None when an opaque atom differs."""
     D = A - B
     if any(k.startswith('o:') for k in D.c):
         return None
-    if any(abs(v) > tol for k, v in D.c.items() if k not in ('pi', 'rad')):
-        return False
+    par = sum((abs(Fraction(v)) for k, v in D.c.items() if k not in ('pi', 'rad')), Fraction(0))
     val = D.c.get('pi', Fraction(0)) * _PI + D.c.get('rad', Fraction(0))
     if periodic:
         val -= round(val / _TWO_PI) * _TWO_PI
-    return abs(val) <= Fraction(tol)
+    return abs(val) + par
 
 
-def _same_prim(a, b, tol):
+def angle_close(A, B, tol=ANGLE_TOL, periodic=True):
+    """One angle: exact difference (angle_diff) compared ABSOLUTELY with tol.  -> True / False, or None when an
+    opaque atom differs.  (The gate itself uses ONE tolerance for the whole circuit: _structure.)"""
+    d = angle_diff(A, B, periodic)
+    return None if d is None else d <= Fraction(tol)
+
+
+def _prim_diff(a, b):
+    """-> exact angle difference of two primitives (Fraction, 0 for angle-free equal ones), or None (different)."""
     if a[0] != b[0]:
         return None
     if a[0] == 'ph':
         if tuple(a[1]) != tuple(b[1]):
             return None
-        return angle_close(a[2], b[2], tol)
+        return angle_diff(a[2], b[2])
     if a[0] == 'gph':
-        return angle_close(a[1], b[1], tol)
-    return True if a == b else None
+        return angle_diff(a[1], b[1])
+    return Fraction(0) if a == b else None
 
 
 def _structure(ours, theirs, tol):
-    """-> (same up to the global phase, same global phase), or None when the structures differ."""
+    """-> (same up to the global phase, same global phase), or None when the structures differ.
+    FIX3 (AUD3 H7): the tolerance is for the WHOLE circuit: the sum over all primitives of |our exact angle - the
+    standard reader's angle| (and of the parameter coefficients) must be <= tol.  Every primitive is exp(i*angle*P)
+    for a fixed P with |P| <= 1, so the two unitaries differ by at most that sum in operator norm."""
     if ours.n != theirs.n or len(ours.events) != len(theirs.events):
         return None
+    total = Fraction(0)
+    tol = Fraction(tol)
     for a, b in zip(ours.events, theirs.events):
         if a[0] != b[0]:
             return None
         if a[0] == 'g':
-            r = _same_prim(a[1], b[1], tol)
+            r = _prim_diff(a[1], b[1])
         elif a[0] == 'if':
-            r = None if a[1] != b[1] else _same_prim(a[2], b[2], tol)
+            r = None if a[1] != b[1] else _prim_diff(a[2], b[2])
         else:
-            r = True if a == b else None
+            r = Fraction(0) if a == b else None
         if r is None:
             return None
-        if r is False:
+        total += r
+        if total > tol:
             return False, False
-    ph = angle_close(ours.gph, theirs.gph, tol)
-    return True, bool(ph)
+    ph = angle_diff(ours.gph, theirs.gph)
+    return True, ph is not None and total + ph <= tol
 
 
 def _unitary_part(qc):
@@ -647,8 +663,9 @@ def _dense(ours, theirs_qc, trials=3, seed=12345):
         val = {nm: rng.uniform(-math.pi, math.pi) for nm in names}
         A = Operator(a.assign_parameters({p: val[p.name] for p in a.parameters}) if a.parameters else a)
         B = Operator(b.assign_parameters({p: val[p.name] for p in b.parameters}) if b.parameters else b)
-        up = up and bool(A.equiv(B, atol=1e-8))
-        ex = ex and bool(np.allclose(A.data, B.data, atol=1e-8))
+        # FIX3: absolute tolerance only (rtol 0); Qiskit's default rtol 1e-5 would accept a whole-circuit error of 1e-5
+        up = up and bool(A.equiv(B, rtol=0.0, atol=DENSE_ATOL))
+        ex = ex and bool(np.allclose(A.data, B.data, rtol=0.0, atol=DENSE_ATOL))
     return up, ex and up
 
 
@@ -679,7 +696,8 @@ def check(text, ours, tol=ANGLE_TOL, angle_free_fallback=False):
         if s is not None:
             res.update(method='structure', agree=s[0], phase_agree=s[0] and s[1])
             if not s[0]:
-                res['why'] = 'an angle differs in the standard reading (absolute tolerance %g rad)' % tol
+                res['why'] = ('the angles differ in the standard reading (sum of the differences over the circuit > '
+                              '%g rad)' % tol)
             return res
         if qc is None or not (ours.unitary() and theirs.unitary()):
             raise Refused('the standard reading has a different structure (measurements or conditions: no matrix '

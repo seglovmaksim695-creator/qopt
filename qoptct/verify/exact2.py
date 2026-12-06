@@ -169,7 +169,8 @@ def gadget_check():
 
 
 def prove_degree2(qasm, qc, clean=False, max_lanes=5_000_000):
-    """exact proof for degree-<=2 circuits (see the module docstring).  qasm, qc: paths (or texts with a newline).
+    """exact proof for degree-<=2 circuits (see the module docstring).  qasm, qc: paths (always read as files, FIX3),
+    or texts wrapped in qoptct.qsource.QasmText.
     -> dict(status PROVED | REFUTED | UNKNOWN | ERROR, method='exact2', detail, lanes, time[, counterexample])."""
     t0 = time.time()
 
@@ -178,21 +179,12 @@ def prove_degree2(qasm, qc, clean=False, max_lanes=5_000_000):
         d.update(kw)
         return d
     try:
-        text = qasm if "\n" in qasm else open(qasm).read()
+        from ..qsource import read_source, snapshot
+        text = read_source(qasm, 'circuit')
         N, ops = parse(text)
-        if "\n" in qc:
-            import os
-            import tempfile
-            fd, path = tempfile.mkstemp(suffix=".qc")
-            with os.fdopen(fd, "w") as fh:
-                fh.write(qc)
-            try:
-                names, ins, ref = parse_qc(path)
-            finally:
-                os.unlink(path)
-        else:
-            names, ins, ref = parse_qc(qc)
-    except (ValueError, KeyError, OSError) as e:
+        with snapshot(read_source(qc, 'reference'), '.qc') as path:
+            names, ins, ref = parse_qc(path)
+    except (ValueError, KeyError, OSError, TypeError) as e:
         return out('ERROR', 'exact2 does not apply: %s' % e)
     n = len(names)
     if N < n:
@@ -300,8 +292,13 @@ def main(argv=None):
     ap.add_argument('qc')
     ap.add_argument('--clean', action='store_true')
     a = ap.parse_args(argv)
-    r = prove_degree2(a.qasm, a.qc, clean=a.clean)
-    print(json.dumps(r))
+    # FIX3: through kprove, so the file is read once and the standard-reading gate (qoptct.stdgate) sees the same text
+    from .kprove import kprove
+    try:
+        r = kprove(a.qasm, a.qc, clean=a.clean, engine='exact2')
+    except (ValueError, KeyError, OSError) as e:
+        r = dict(status='ERROR', method='exact2', detail='%s: %s' % (type(e).__name__, e))
+    print(json.dumps(r, default=str))
     return {'PROVED': 0, 'REFUTED': 1, 'ERROR': 3}.get(r['status'], 2)
 
 

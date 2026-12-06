@@ -78,13 +78,14 @@ _RE_B = re.compile(r'bit\[(\d+)\] c;\n\Z')
 
 
 def lift(src):
-    """src: path of a file, or the OpenQASM text itself (if it contains a newline). -> Lifted. Raises LiftError."""
-    if isinstance(src, str) and '\n' not in src:
-        if not os.path.exists(src):
-            raise LiftError('no such file: %s' % src)
-        f = open(src)
-    else:
-        f = io.StringIO(src)
+    """src: path of a file (always read as a file, FIX3 / AUD3 H6), or the OpenQASM text wrapped in
+    qoptct.qsource.QasmText. -> Lifted. Raises LiftError."""
+    from ...qsource import read_source
+    try:
+        text = read_source(src, 'circuit')
+    except (OSError, TypeError, UnicodeDecodeError) as e:
+        raise LiftError('cannot read the circuit: %s' % e) from None
+    f = io.StringIO(text)
     with f:
         return _lift(f)
 

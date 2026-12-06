@@ -5,6 +5,7 @@ from qoptct.foreign.qualtran.bridge.qroam_clean_adjoint import chained_atom_rule
 from qoptct.foreign.qualtran.bridge.qualtran_layout import lower_bloqgraph
 from qoptct.foreign.qualtran.bridge.rules import translate
 from qoptct.verify.compose.lift import lift
+from qoptct.qsource import QasmText
 from .pair_kal import ops_list
 
 
@@ -33,7 +34,7 @@ if __name__ == '__main__':
     low, tr = lower_pair(n, w, p)
     print('nq', tr['nq'], 'ops', len(tr['ops']), 'inputs', {k: v[:3] for k, v in low['inputs'].items()}, 'sec', round(time.time() - t, 1))
     try:
-        L = lift(tr['qasm'])
+        L = lift(QasmText(tr['qasm']))
         print('lift ok', L.n, L.nq, L.nmeas)
     except Exception as e:  # noqa: BLE001
         print('lift FAIL', repr(e)[:300])

@@ -10,6 +10,7 @@ from qoptct.crypto.kaliski import kaliski_inverse
 from qoptct.verify.bdd import BDD
 from qoptct.verify.compose import (verify_kaliski, pstd_test, check_gadget_lemmas, lift, LiftError, kaliski_hints)
 from qoptct.verify.compose import bv
+from qoptct.qsource import QasmText
 from qoptct.verify.compose.__main__ import main as cli
 
 
@@ -106,8 +107,8 @@ def test_lift_is_strict():
             L[:40] + ['h q[1];'] + L[40:]]
     for m in muts:
         with pytest.raises(LiftError):
-            lift('\n'.join(m))
-        r = verify_kaliski('\n'.join(m), 13)
+            lift(QasmText('\n'.join(m)))
+        r = verify_kaliski(QasmText('\n'.join(m)), 13)
         assert r['status'] == 'UNKNOWN' and r['stage'] == 'lift'
 
 
@@ -116,7 +117,7 @@ def test_lift_is_strict():
 @pytest.mark.parametrize('clean', [False, True])
 def test_kaliski_proved(p, reduction, clean):
     C = kaliski_inverse(p, reduction=reduction, clean=clean)
-    r = verify_kaliski(C.to_qasm(), p, reduction, clean)
+    r = verify_kaliski(QasmText(C.to_qasm()), p, reduction, clean)
     assert r['status'] == 'PROVED', r
     assert r['pstd_test']['ok'] and r['segments'] > 8 * C.n
     assert r['out'] == list(C.out)
@@ -129,7 +130,7 @@ def test_kaliski_proved(p, reduction, clean):
 def test_kaliski_proved_wider(p):
     for reduction in ('generic', 'special'):
         C = kaliski_inverse(p, reduction=reduction, clean=True)
-        r = verify_kaliski(C.to_qasm(), p, reduction, True)
+        r = verify_kaliski(QasmText(C.to_qasm()), p, reduction, True)
         assert r['status'] == 'PROVED', r
 
 
@@ -221,7 +222,7 @@ def test_mutants_never_proved_wrongly(reduction, clean):
         if ops is None:
             continue
         n += 1
-        r = verify_kaliski(K._to_qasm(ops, C.nqubits), p, reduction, clean, hints=h, test_samples=0)
+        r = verify_kaliski(QasmText(K._to_qasm(ops, C.nqubits)), p, reduction, clean, hints=h, test_samples=0)
         tr = _truth(C, ops)
         seen[r['status']] += 1
         assert not (r['status'] == 'PROVED' and not tr), r
@@ -232,7 +233,7 @@ def test_mutants_never_proved_wrongly(reduction, clean):
 def test_bad_certificate_cannot_prove():
     p = 31
     C = kaliski_inverse(p)
-    q = C.to_qasm()
+    q = QasmText(C.to_qasm())
     h0 = json.loads(json.dumps(C.hints()))
     assert verify_kaliski(q, p, hints=h0, test_samples=0)['status'] == 'PROVED'
     rnd = random.Random(3)
@@ -260,11 +261,11 @@ def test_bad_certificate_cannot_prove():
 
 def test_wrong_parameters_not_proved():
     C = kaliski_inverse(61, clean=True)
-    q = C.to_qasm()
+    q = QasmText(C.to_qasm())
     assert verify_kaliski(q, 59, clean=True)['status'] != 'PROVED'            # another prime of the same width
     assert verify_kaliski(q, 61, clean=False)['status'] != 'PROVED'
     assert verify_kaliski(q, 61, 'special', clean=True)['status'] != 'PROVED'
-    assert verify_kaliski(kaliski_inverse(61, legacy=True).to_qasm(), 61)['status'] != 'PROVED'   # not supported
+    assert verify_kaliski(QasmText(kaliski_inverse(61, legacy=True).to_qasm()), 61)['status'] != 'PROVED'   # not supported
     assert verify_kaliski('no such file.qasm', 61)['status'] == 'UNKNOWN'
 
 
@@ -293,7 +294,7 @@ def test_lift_andcirc_dialect(tmp_path):
     a, b = c.new(5), c.new(5)
     co = c.new()[0]
     c.add(b, a, cout=co)
-    txt = c.qasm()
+    txt = QasmText(c.qasm())
     L = lift(txt)
     assert L.style == 2 and sum(1 for i in range(L.n) if L.op(i)[0] == 2) == c.nand
     write_qasm(L, tmp_path / 'back.qasm')
@@ -351,6 +352,7 @@ def test_audit_negative_index_circuit_not_proved():
     """the auditor's circuit (p = 1021) contains `cx q[-j], ...`: q[-j] is q[N-j] in OpenQASM 3 -> it is NOT a
     separate wire; it used to be PROVED although the circuit returns a wrong K on 22 inputs."""
     text = gzip.open(os.path.join(AUDIT, 'neg_index_p1021.qasm.gz'), 'rt').read()
+    text = QasmText(text)
     hints = json.load(open(os.path.join(AUDIT, 'neg_index_p1021.hints.json')))
     assert 'q[-' in text
     with pytest.raises(LiftError):
@@ -381,7 +383,7 @@ def test_lift_rejects_negative_and_foreign_indices():
             L[:im] + [L[im].replace('c[0]', 'c[999]')] + L[im + 1:],
             L[:ii] + [L[ii].replace('cz q[', 'cz q[0', 1)] + L[ii + 1:]]
     for m in muts:
-        txt = '\n'.join(m)
+        txt = QasmText('\n'.join(m))
         with pytest.raises(LiftError):
             lift(txt)
         r = verify_kaliski(txt, 13)
@@ -404,10 +406,10 @@ def test_primality_check():
 
 
 def test_composite_p_is_error_not_proved():
-    r = verify_kaliski(kaliski_inverse(13).to_qasm(), 15)
+    r = verify_kaliski(QasmText(kaliski_inverse(13).to_qasm()), 15)
     assert r['status'] == 'ERROR' and 'not prime' in r['detail']
     # the auditor's composite p = 1021 * 1031 (a circuit written for it): never PROVED
-    r = verify_kaliski(kaliski_inverse(1013).to_qasm(), 1021 * 1031)
+    r = verify_kaliski(QasmText(kaliski_inverse(1013).to_qasm()), 1021 * 1031)
     assert r['status'] == 'ERROR'
-    r = verify_kaliski(kaliski_inverse(13).to_qasm(), 13)
+    r = verify_kaliski(QasmText(kaliski_inverse(13).to_qasm()), 13)
     assert r['status'] == 'PROVED' and r['p_primality'].startswith('prime')

@@ -2,6 +2,7 @@
 """FIX2: one standard-reading gate (qoptct.stdgate) for every command that reads OpenQASM text and may say PROVED.
 Regression tests for the audit holes H1 (AUD1 K1), H2 (FIX1), H3, H4, H5 (AUD2): never PROVED there."""
 import pytest
+from qoptct.qsource import QasmText as QT
 
 pytest.importorskip('qiskit')
 
@@ -95,32 +96,32 @@ def test_h3_canary_without_scan_the_absolute_comparison_still_refuses(monkeypatc
 @pytest.mark.parametrize('a,b', [(E2, T2), (E3, T3)])
 def test_h5_dyadic_not_proved(a, b):
     from qoptct.dyadic import prove_qasm
-    assert prove_qasm(a, b, budget_sec=30)['verdict'] != 'PROVED'
+    assert prove_qasm(QT(a), QT(b), budget_sec=30)['verdict'] != 'PROVED'
 
 
 def test_h5_canary_without_scan(monkeypatch):
     from qoptct.dyadic import prove_qasm
     monkeypatch.setattr(stdgate, 'scan_angles', lambda text: 0)
-    assert prove_qasm(E3, T3, budget_sec=30)['verdict'] != 'PROVED'
+    assert prove_qasm(QT(E3), QT(T3), budget_sec=30)['verdict'] != 'PROVED'
 
 
 def test_h2_dyadic_integer_division_not_proved():
     from qoptct.dyadic import prove_qasm
-    assert prove_qasm(Q3 + 'p(1/2*pi) q[0];\n', Q3 + 's q[0];\n', budget_sec=30)['verdict'] != 'PROVED'
+    assert prove_qasm(QT(Q3 + 'p(1/2*pi) q[0];\n'), QT(Q3 + 's q[0];\n'), budget_sec=30)['verdict'] != 'PROVED'
 
 
 def test_dyadic_normal_input_still_proved():
     from qoptct.dyadic import prove_qasm
-    r = prove_qasm(Q3 + 'p(pi/8) q[0];\np(pi/8) q[0];\n', Q3 + 't q[0];\n', budget_sec=30)
+    r = prove_qasm(QT(Q3 + 'p(pi/8) q[0];\np(pi/8) q[0];\n'), QT(Q3 + 't q[0];\n'), budget_sec=30)
     assert r['verdict'] == 'PROVED'
-    r = prove_qasm(Q2 + 'u1(0.39269908169872414) q[0];\nu1(pi/8) q[0];\n', T2, budget_sec=30)
+    r = prove_qasm(QT(Q2 + 'u1(0.39269908169872414) q[0];\nu1(pi/8) q[0];\n'), QT(T2), budget_sec=30)
     assert r['verdict'] == 'PROVED'
 
 
 def test_dyadic_exact_phase_needs_oq3_and_agreement():
     from qoptct.dyadic import prove_qasm
-    assert prove_qasm(T2, T2, phase='exact', budget_sec=30)['verdict'] == 'UNKNOWN'
-    assert prove_qasm(T3, T3, phase='exact', budget_sec=30)['verdict'] == 'PROVED'
+    assert prove_qasm(QT(T2), QT(T2), phase='exact', budget_sec=30)['verdict'] == 'UNKNOWN'
+    assert prove_qasm(QT(T3), QT(T3), phase='exact', budget_sec=30)['verdict'] == 'PROVED'
 
 
 # ------------------------------------------------------------------------------------------- H4: qoptct prove

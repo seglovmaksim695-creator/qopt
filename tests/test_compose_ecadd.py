@@ -17,6 +17,7 @@ from qoptct.crypto._ecp.ec import small_curve
 from qoptct.verify.compose import verify_ecadd, wec_test, lift_circuit, lift, verify_ecadd_window, wec_test_window
 from qoptct.verify.compose import ecadd, ecmath
 from qoptct.verify.compose.lift import Lifted
+from qoptct.qsource import QasmText
 from qoptct.verify.compose.__main__ import main as compose_main
 
 
@@ -147,10 +148,10 @@ def test_proved_through_the_text(tmp_path):
     assert L1.nq == L2.nq and L1.ops == L2.ops
     r = verify_ecadd(path, p, a, b, Q, hints=h)
     assert r['status'] == 'PROVED' and len(r['algebra']) == 14
-    r = verify_ecadd(C.qasm(), p, a, b, Q, karatsuba_levels=1)   # the certificate regenerated from the library
+    r = verify_ecadd(QasmText(C.qasm()), p, a, b, Q, karatsuba_levels=1)   # the certificate regenerated from the library
     assert r['status'] == 'PROVED'
     # a text mutant of a gadget is rejected by the lifter
-    txt = C.qasm().replace('tdg q[', 't q[', 1)
+    txt = QasmText(C.qasm().replace('tdg q[', 't q[', 1))
     r = verify_ecadd(txt, p, a, b, Q, hints=h)
     assert r['status'] == 'UNKNOWN' and r['stage'] == 'lift'
 

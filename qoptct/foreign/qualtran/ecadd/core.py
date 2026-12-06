@@ -10,6 +10,7 @@ paired forward call; the outputs equal the specification; every other wire is 0.
 import time
 from qoptct.verify.bdd import BDD, ONE, ZERO
 from qoptct.verify.compose.lift import lift, check_gadget_lemmas
+from qoptct.qsource import QasmText
 from qoptct.foreign.qualtran.bridge.emit import emit_qasm
 from . import bv
 
@@ -92,7 +93,7 @@ def build_program(step_bloq, use_lift=True, mutate=None, lowered=None, keep_ops=
         if not run:
             return
         if use_lift:
-            L = lift(emit_qasm(N, run))
+            L = lift(QasmText(emit_qasm(N, run)))
             ops = L.ops
             if L.n != len(run):
                 raise Fail('lift: the number of operations differs')

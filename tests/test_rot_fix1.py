@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from qoptct.qsource import QasmText as QT
 from qiskit import qasm2, qasm3
 from qiskit.quantum_info import Operator
 
@@ -255,9 +256,9 @@ def test_dyadic_reader_refuses_integer_division_in_qasm3():
         parse_qasm(H3 + 'p(1/2*pi) q[0];\n')
     with pytest.raises(DUnsupported):
         parse_qasm(H3 + 'p(2^3*pi/16) q[0];\n')
-    r = prove_qasm(H3 + 'p(1/2*pi) q[0];\n', reference=H3 + 's q[0];\n')
+    r = prove_qasm(QT(H3 + 'p(1/2*pi) q[0];\n'), reference=QT(H3 + 's q[0];\n'))
     assert r['verdict'] != 'PROVED'
-    assert prove_qasm(H3 + 'p(pi/2) q[0];\n', reference=H3 + 's q[0];\n')['verdict'] == 'PROVED'
-    assert prove_qasm(H2 + 'u1(1/2*pi) q[0];\n', reference=H2 + 's q[0];\n')['verdict'] == 'PROVED'
+    assert prove_qasm(QT(H3 + 'p(pi/2) q[0];\n'), reference=QT(H3 + 's q[0];\n'))['verdict'] == 'PROVED'
+    assert prove_qasm(QT(H2 + 'u1(1/2*pi) q[0];\n'), reference=QT(H2 + 's q[0];\n'))['verdict'] == 'PROVED'
     # gate parameters are angles: g(1) with p(a/2*pi) is pi/2 (Qiskit reads the same)
-    assert prove_qasm(H3 + 'gate g(a) r { p(a/2*pi) r; }\ng(1) q[0];\n', reference=H3 + 's q[0];\n')['verdict'] == 'PROVED'
+    assert prove_qasm(QT(H3 + 'gate g(a) r { p(a/2*pi) r; }\ng(1) q[0];\n'), reference=QT(H3 + 's q[0];\n'))['verdict'] == 'PROVED'

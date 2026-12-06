@@ -570,12 +570,14 @@ class PS:
 
 
 # ============================================================================ circuit + reference
-def count_gates(txt):
+def count_gates(txt, N=None):
     t = len(re.findall(r'(?<![a-z])(t|tdg)\s+q\[', txt))
     cx = len(re.findall(r'(?<![a-z])cx\s+q\[', txt))
     ccx = len(re.findall(r'(?<![a-z])ccx\s+q\[', txt))
     meas = len(re.findall(r'measure', txt))
-    N = int(re.search(r'qubit\[(\d+)\]', txt).group(1))
+    if N is None:
+        m = re.search(r'qubit\[(\d+)\]', txt)
+        N = int(m.group(1)) if m else None
     return dict(T=t, CX=cx, CCX=ccx, measurements=meas, qubits=N)
 
 
@@ -1141,10 +1143,22 @@ def kprove(qasm, qc=None, clean=False, budget_sec=600, engine='auto', pre=None, 
         r.setdefault('total_time', r.get('time', 0.0))
         r.setdefault('counts', {})
         return r
+    # FIX3 (AUD3 H6): the circuit (and a .qc reference) are read ONCE -- a path is always a file, whatever characters
+    # its name has; text only as qoptct.qsource.QasmText.  The standard-reading gate and every engine then work on
+    # private snapshots of exactly that text (the engines get the snapshot paths, never the user's path).
+    from ..qsource import read_source, snapshot_dir, write_snapshot
+    txt = read_source(qasm, 'circuit')
+    qc_txt = read_source(qc, 'reference') if isinstance(qc, (str, bytes, os.PathLike)) else None
+    with snapshot_dir('qoptct_kprove_') as d:
+        qasm_s = write_snapshot(d, 'circuit.qasm', txt)
+        qc_s = write_snapshot(d, 'reference.qc', qc_txt) if qc_txt is not None else qc
+        return _kprove_snapshot(qasm_s, qc_s, txt, clean, budget_sec, engine, pre, confirm, sample, spec, max_mb, kw)
+
+
+def _kprove_snapshot(qasm, qc, txt, clean, budget_sec, engine, pre, confirm, sample, spec, max_mb, kw):
+    """kprove on snapshot files: qasm (path of a private copy of txt), qc (path of a private copy, tuple or None)."""
     mem = MemGuard(max_mb)
     kw['mem'] = mem
-    qasm = os.path.abspath(qasm)
-    qc = os.path.abspath(qc) if isinstance(qc, str) else qc
     if spec is not None:
         engine = 'bdd'
         kw['spec'] = spec
@@ -1153,19 +1167,22 @@ def kprove(qasm, qc=None, clean=False, budget_sec=600, engine='auto', pre=None, 
         pre, pre_s = parse_pre(pre, qc)
     elif isinstance(pre, tuple):
         pre, pre_s = pre
-    txt = open(qasm).read()
-    cnt = count_gates(txt)
     t0 = time.time()
     tried = []
     res = None
+    try:
+        N_, nb_, ops_ = parse_qasm_text(txt)
+    except ValueError as e:
+        # FIX3: input error (e.g. OpenQASM 2 `qreg`): status ERROR -> exit code 3, never 1 (= REFUTED)
+        why = ('cannot read the circuit (kprove reads the OpenQASM 3 subset of qoptct.verify: one `qubit[N] q;` '
+               'register, cx / x / ccx / h / t ... , measure, if): %s' % e)
+        return dict(status='ERROR', method='parse', detail=why, tried=['parse: ' + why],
+                    total_time=round(time.time() - t0, 2), counts={}, mem=dict(max_mb=mem.max_mb))
+    cnt = count_gates(txt, N_)
     if kw.pop('std_gate', True):
         # FIX2: PROVED only for the circuit a standard reader sees in this text (qoptct.stdgate)
         from ..stdgate import check, from_verify
-        try:
-            N_, nb_, ops_ = parse_qasm_text(txt)
-            sg = check(txt, lambda: from_verify(N_, nb_, ops_), angle_free_fallback=True)
-        except ValueError as e:
-            sg = dict(agree=False, why='cannot parse: %s' % e)
+        sg = check(txt, lambda: from_verify(N_, nb_, ops_), angle_free_fallback=True)
         if not sg['agree']:
             why = 'our reading is not confirmed by a standard reader: %s' % sg['why']
             return dict(status='UNKNOWN', method='standard-reader', detail=why, tried=['standard reader: ' + why],

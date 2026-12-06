@@ -16,6 +16,7 @@ import pytest
 
 from qoptct.crypto import fold, mulsq
 from qoptct.verify import algebra as A
+from qoptct.qsource import QasmText
 
 
 # ----------------------------------------------------------------------------- exhaustive truth (independent)
@@ -140,7 +141,7 @@ def test_mulsq_proved(kind, n, L):
 
 def test_mul_legacy_and_text_roundtrip():
     c = mulsq.multiply(12, karatsuba_levels=1, legacy=True)
-    r = A.aprove(c.to_qasm(), A.spec_mulsq(c))
+    r = A.aprove(QasmText(c.to_qasm()), A.spec_mulsq(c))
     assert r['status'] == 'PROVED', r['detail']
     N, ops = A.ops_of_mulsq(c)
     assert A.parse_strict(A.ops_to_qasm(N, ops)) == (N, ops) == A.parse_strict(c.to_qasm())
@@ -168,7 +169,7 @@ def test_fold_proved(n, c):
 @pytest.mark.parametrize('name', ['curve25519', 'secp256k1', 'p256'])
 def test_fold_curves_proved(name):
     R = fold.reduce_special(fold.CURVES[name])
-    r = A.aprove(R.qasm(), A.spec_fold(R))
+    r = A.aprove(QasmText(R.qasm()), A.spec_fold(R))
     assert r['status'] == 'PROVED', r['detail']
     assert r['counts']['AND'] == R.n_and
 
@@ -267,10 +268,10 @@ def test_strict_parser_rejects():
                 txt.replace('x q[', 'x q[9', 1)):
         with pytest.raises(A.ParseError):
             A.parse_strict(bad)
-    r = A.aprove(txt + 'z q[0];\n', A.spec_mulsq(c))
+    r = A.aprove(QasmText(txt + 'z q[0];\n'), A.spec_mulsq(c))
     assert r['status'] == 'ERROR'
-    assert A.aprove(txt, dict(inputs={'x': [0, 1, 2]}, claims=[]))['status'] == 'ERROR'
-    assert A.aprove(txt, dict(inputs={'x': [0, 1, 99]}, outputs={'o': [3]}, claims=['o == x']))['status'] == 'ERROR'
+    assert A.aprove(QasmText(txt), dict(inputs={'x': [0, 1, 2]}, claims=[]))['status'] == 'ERROR'
+    assert A.aprove(QasmText(txt), dict(inputs={'x': [0, 1, 99]}, outputs={'o': [3]}, claims=['o == x']))['status'] == 'ERROR'
 
 
 def test_gadget_checks():

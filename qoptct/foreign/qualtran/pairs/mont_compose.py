@@ -14,6 +14,7 @@ from qoptct.foreign.qualtran.bridge.qroam_clean_adjoint import chained_atom_rule
 from qoptct.foreign.qualtran.bridge.qualtran_layout import lower_bloqgraph, AtomExpansion
 from qoptct.foreign.qualtran.bridge.rules import translate
 from qoptct.verify.compose.lift import lift
+from qoptct.qsource import QasmText
 from . import mirror as M
 from .mirror import K_X, K_CX, K_AND, K_ERASE, K_LD, K_CLR
 from . import pair_compose as PC
@@ -146,7 +147,7 @@ class PieceW:
         self.bloq = b.adjoint() if adjoint else b
         self.low = low = lower_bloqgraph(self.bloq, extra_atom_rule=chained_atom_rule(), max_leaves=BIG, max_nodes=BIG)
         self.prog = prog = translate(low, low['inputs'], low['outputs'])
-        self.L = L = lift(prog['qasm'])
+        self.L = L = lift(QasmText(prog['qasm']))
         need(L.n == len(prog['ops']), 'lift != translate')
         self.ops_real = ops_list(L)
         self.nsrc = low['nq']
@@ -218,7 +219,7 @@ class MontPair(PC.PairComposed):
         freew = sorted({q for v in top['inputs'].values() for q in v} |
                        {q for lf in top['leaves'] if lf['name'] == 'macro' for q in lf['qubits']})
         tprog = translate(dict(nq=top['nq'], leaves=leaves), {'all': freew}, {'all': freew})
-        TL = lift(tprog['qasm'])
+        TL = lift(QasmText(tprog['qasm']))
         need(TL.n == len(tprog['ops']), 'top lift')
         starts = [row['logical_start'] for row in tprog['trace']] + [len(tprog['ops'])]
         self.nsrc = top['nq']
@@ -276,7 +277,7 @@ def check_pair_mont(n, w, p, compare_full=False):
     if compare_full:
         from .pair_mont import lower_pair
         low, tr = lower_pair(n, w, p)
-        L = lift(tr['qasm'])
+        L = lift(QasmText(tr['qasm']))
         r0['equals_full_lowering'] = (ops_list(L) == C.materialize()) and L.nq == C.nq
     r = PC.check_composed(C)
     r.update(r0)

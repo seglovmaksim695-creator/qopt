@@ -1267,7 +1267,7 @@ def wec_test(p, a, b, Q, hints=None, points=None, count=64, lifted=None, karatsu
 
 def verify_ecadd(qasm, p, a, b, Q, hints=None, lifted=None, refute_samples=64, test_samples=64, progress=None,
                  karatsuba_levels=3, budget=900.0):
-    """Compositional proof that the OpenQASM circuit `qasm` (path or text) is the exact point addition P -> P + Q on
+    """Compositional proof that the OpenQASM circuit `qasm` (a path, always read as a file; or qoptct.qsource.QasmText) is the exact point addition P -> P + Q on
     y^2 = x^3 + a x + b over F_p: the wires 0..n-1 hold x and n..2n-1 hold y (n = p.bit_length(); O is (0, 0)), all
     other wires |0>;  for EVERY point P of the curve and for O the circuit ends with P + Q on the same wires and
     every other wire back at |0>, every AND target was |0> and every measurement-based erasure is exact (no phase,

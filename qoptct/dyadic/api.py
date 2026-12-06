@@ -3,7 +3,7 @@
 
     prove_equal(circuit, reference, phase='global', ancillas=None, budget_sec=120.0)
     prove_spec(circuit, spec, phase='global', ancillas=None, budget_sec=120.0)
-    prove_qasm(qasm, reference, ...)          # OpenQASM 2/3 text or path; reference: QASM, .qc path or DCircuit
+    prove_qasm(qasm, reference, ...)          # OpenQASM 2/3 path or QasmText; reference: the same, .qc path or DCircuit
         -> dict(verdict='PROVED' | 'REFUTED' | 'UNKNOWN' | 'ERROR' | 'INTERNAL', method, global_phase, ...)
 
 Meaning of PROVED.  prove_equal: circuit |x, 0> = exp(i g) (reference (x) I) |x, 0> for every basis input x of the
@@ -647,21 +647,27 @@ def prove_spec(circuit, spec, phase='global', ancillas=None, budget_sec=120.0, m
 
 
 def prove_qasm(qasm, reference, phase='global', clean=False, budget_sec=120.0, **kw):
-    """OpenQASM 2/3 circuit (text or path) against a reference: DCircuit, OpenQASM text/path, or a qoptct .qc path.
+    """OpenQASM 2/3 circuit against a reference: DCircuit, OpenQASM, or a qoptct .qc path.  FIX3 (AUD3 H6): a str or
+    os.PathLike is always a PATH (the file is read once); OpenQASM text only as qoptct.qsource.QasmText.
     clean=True with a .qc reference: wires not on its .i line start in 0 (qoptct clean model); the extra wires of the
     circuit are ancillas in both models."""
     t0 = time.time()
     try:
-        c = parse_qasm(qasm) if isinstance(qasm, str) else qasm
+        from ..qsource import QasmText, read_source
+        c = qasm if isinstance(qasm, DCircuit) else parse_qasm(read_source(qasm, 'circuit'))
         anc = None
         if isinstance(reference, DCircuit):
             ref = reference
-        elif isinstance(reference, str) and reference.endswith('.qc') and '\n' not in reference:
-            ref, names, ins = from_qc(reference)
+        elif not isinstance(reference, QasmText) and str(reference).endswith('.qc'):
+            with open(reference, encoding='utf8') as fh:      # read once; from_qc parses this snapshot
+                qc_text = fh.read()
+            from ..qsource import snapshot
+            with snapshot(qc_text, '.qc') as qc_path:
+                ref, names, ins = from_qc(qc_path)
             if clean and ins is not None:
                 anc = {i for i, nm in enumerate(names) if nm not in ins} | set(range(len(names), c.n))
         else:
-            ref = parse_qasm(reference)
+            ref = parse_qasm(read_source(reference, 'reference'))
         if phase == 'exact':
             why = exact_phase_problem(c) or exact_phase_problem(ref)
             if why:

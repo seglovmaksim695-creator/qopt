@@ -431,22 +431,30 @@ def fold_ops(ops):
 # ----------------------------------------------------------------------------- input helper
 
 class QasmFile:
-    """Context manager: accepts a path or OpenQASM text and yields a file path."""
+    """Context manager: accepts a path or OpenQASM text and yields the path of a PRIVATE copy of that text
+    (FIX3, AUD3 H6: the text is read once; whoever reads the yielded path sees exactly `self.text`).
+      * qoptct.qsource.QasmText or os.PathLike: explicit text / explicit path;
+      * plain str: if a file (or any entry) of that name exists, it is a PATH and the file is read -- a path is never
+        taken as text because of its characters.  Otherwise a str with a newline (or starting with OPENQASM) is
+        text: the documented text contract of the optimizer's contributed modules (qopt_core.call_contrib passes
+        the text as a plain str through JSON to a child process).  Commands always pass QasmText."""
 
     def __init__(self, qasm_or_path):
         self.src = qasm_or_path
         self.tmp = None
+        self.text = None
 
     def __enter__(self):
-        s = self.src if isinstance(self.src, str) else os.fspath(self.src)
-        if '\n' in s or s.lstrip().startswith('OPENQASM'):
-            fd, self.tmp = tempfile.mkstemp(suffix='.qasm', prefix='qoptct_verify_')
-            with os.fdopen(fd, 'w') as f:
-                f.write(s)
-            return self.tmp
-        if not os.path.exists(s):
-            raise FileNotFoundError(s)
-        return s
+        from ..qsource import QasmText, read_source
+        src = self.src
+        if isinstance(src, str) and not isinstance(src, QasmText) and not os.path.lexists(src) \
+                and ('\n' in src or src.lstrip().startswith('OPENQASM')):
+            src = QasmText(src)
+        self.text = read_source(src, 'circuit')
+        fd, self.tmp = tempfile.mkstemp(suffix='.qasm', prefix='qoptct_verify_')
+        with os.fdopen(fd, 'w', encoding='utf8', newline='') as f:
+            f.write(self.text)
+        return self.tmp
 
     def __exit__(self, *exc):
         if self.tmp:
