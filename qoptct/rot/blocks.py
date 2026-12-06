@@ -18,6 +18,7 @@ from .blockcert import CertError, GATES_1Q, GATES_2Q, block_bound, certify, gate
 __all__ = ['optimize_blocks_text', 'collect_blocks']
 
 COST = {'cx': 1, 'cz': 1, 'swap': 3}
+ROUNDS = 3                # block passes (each one certified against the text before it; bounds add up)
 TOL_BLOCK = 1e-12          # per block: larger bound -> block not replaced
 SNAP = 5e-14
 
@@ -192,19 +193,34 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
     except Exception as e:                       # reader or synthesiser problem: stage A result stands
         rep['blocks_stage'] = dict(ran=False, why='%s: %s' % (type(e).__name__, str(e)[:200]))
         return mid_text, rep
-    rep['blocks_stage'] = dict(ran=True, **info)
-    if out is None:
-        return mid_text, rep
     from qiskit import qasm2, qasm3
     ver3 = not base_text.lstrip().startswith('OPENQASM 2')
-    out_text = (qasm3 if ver3 else qasm2).dumps(out)
+    total = Fraction(0)
+    rounds, tot_info = 0, dict(blocks=info['blocks'], replaced=0, cx_before=0, cx_after=0)
+    if 'rejected_bound' in info:
+        tot_info['rejected_bound'] = info['rejected_bound']
+    out_text = None
+    cur_qc, cur_out, cur_plan, cur_info = qc, out, plan, info
     try:
-        qc2 = read_text(out_text)                       # certificate runs on the text as the standard reader sees it
-        cert = certify(gate_list(qc), gate_list(qc2), plan, qc.num_qubits, qc2.num_qubits)
+        while cur_out is not None:
+            txt = (qasm3 if ver3 else qasm2).dumps(cur_out)
+            qn = read_text(txt)                    # the certificate runs on the text as the standard reader sees it
+            cert = certify(gate_list(cur_qc), gate_list(qn), cur_plan, cur_qc.num_qubits, qn.num_qubits)
+            total += cert['total']
+            out_text = txt
+            rounds += 1
+            for k in ('replaced', 'cx_before', 'cx_after'):
+                tot_info[k] += cur_info[k]
+            if rounds >= ROUNDS:
+                break
+            cur_qc = qn
+            cur_out, cur_plan, cur_info = blocks_pass(cur_qc)
     except Exception as e:
-        rep['blocks_stage'].update(certified=False, why='%s: %s' % (type(e).__name__, str(e)[:300]))
+        rep['blocks_stage'] = dict(ran=True, certified=False, why='%s: %s' % (type(e).__name__, str(e)[:300]), **info)
         return mid_text, rep
-    total = cert['total']
+    rep['blocks_stage'] = dict(ran=True, rounds=rounds, **tot_info)
+    if out_text is None:                          # nothing replaced: the stage-A result (and its label) stands
+        return mid_text, rep
     disc = rep.get('reader_discrepancy')
     if mid_text is not None:
         total += Fraction(disc) if disc is not None else Fraction(0)
