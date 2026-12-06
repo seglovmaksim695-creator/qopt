@@ -20,7 +20,7 @@ refused (`CertError`).
 import math
 from fractions import Fraction
 
-from .rigorous import PI_HI, PI_LO, SQRT2_HI, SQRT2_LO, cos_sin, sqrt_hi
+from .rigorous import PI_HI, PI_LO, SQRT2_HI, SQRT2_LO, cos_sin, down, sqrt_hi, sqrt_lo
 
 __all__ = ['CertError', 'certify', 'block_bound', 'gate_list', 'GATES_1Q', 'GATES_2Q']
 
@@ -288,9 +288,19 @@ def distance_bound(A, B):
     """Rigorous upper bound (Fraction) of min_phi ||U - e^{i phi} V||_op for balls A, B around unitary U, V."""
     (U, ru), (V, rv) = A, B
     dim = len(U)
-    tr = sum(_mid_float(V[i][j]).conjugate() * _mid_float(U[i][j]) for i in range(dim) for j in range(dim))
-    c = tr / abs(tr) if abs(tr) > 1e-9 else 1.0 + 0j
-    cr, ci = Fraction(c.real), Fraction(c.imag)
+    # c = tr(V0^dagger U0) / |tr|  to ~2^-100 (any c is valid: the bound below pays | |c|^2 - 1 |)
+    tr_r = tr_i = 0
+    for i in range(dim):
+        for j in range(dim):
+            tr_r += V[i][j][0] * U[i][j][0] + V[i][j][1] * U[i][j][1]
+            tr_i += V[i][j][0] * U[i][j][1] - V[i][j][1] * U[i][j][0]
+    n2 = Fraction(tr_r * tr_r + tr_i * tr_i, 1 << (4 * P))
+    if n2 > Fraction(1, 10 ** 6):
+        sq = sqrt_lo(n2, 110)
+        cr = down(Fraction(tr_r, 1 << (2 * P)) / sq, 110)
+        ci = down(Fraction(tr_i, 1 << (2 * P)) / sq, 110)
+    else:
+        cr, ci = Fraction(1), Fraction(0)
     tot = Fraction(0)
     for i in range(dim):
         for j in range(dim):
