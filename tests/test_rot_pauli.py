@@ -178,3 +178,21 @@ def test_network_is_normal_form():
     n, prims = prims_of(TWO_LOCAL)
     F, rots = network(n, prims)
     assert len(rots) == 24
+
+
+def test_merge_across_commuting_rotations():
+    """XX, ZZ, XX on the same pair: the two XX rotations commute with ZZ and merge (not visible to phase folding,
+    which stops at H); the result keeps the merge (third start, selection by (CX, rotations))."""
+    def xx(a):
+        return 'h q[0]; h q[1]; cx q[0], q[1]; rz(%s) q[1]; cx q[0], q[1]; h q[0]; h q[1];\n' % a
+
+    def zz(a, i, j):
+        return 'cx q[%d], q[%d]; rz(%s) q[%d]; cx q[%d], q[%d];\n' % (i, j, a, j, i, j)
+    text = ('OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[3] q;\n'
+            + xx(0.3) + zz(0.7, 0, 1) + xx(0.2) + zz(0.4, 1, 2) + xx(1.1))
+    out_text, rep = pauli_text(text)
+    o_text, o_rep = optimize_text(text)
+    assert rep['status'] == 'PROVED' and rep['stage'] == 'pauli'
+    assert rep['after']['arbitrary'] < o_rep['after']['arbitrary']
+    assert rep['after']['arbitrary'] == 4                 # XX(0.3+0.2), ZZ, ZZ, XX(1.1): the last XX meets ZZ(q1,q2)
+    assert same_up_to_phase(op_of(text), op_of(out_text))
