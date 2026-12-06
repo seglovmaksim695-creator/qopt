@@ -80,7 +80,8 @@ def test_improve_c2_strict_with_reference():
     assert f > 1 - 1e-9
     try:  # independent dense simulator of the verify team, if present
         from qoptct.verify import check_dense
-        assert check_dense(out, p, clean=False, trials=10)["ok"]
+        from qoptct.qsource import QasmText
+            assert check_dense(QasmText(out), p, clean=False, trials=10)["ok"]
     except ImportError:
         pass
 
