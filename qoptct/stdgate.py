@@ -211,8 +211,8 @@ def scan_angles(text):
     version = 2
     if len(toks) > 1 and toks[0][1] == 'OPENQASM' and toks[1][0] == 'num':
         version = 3 if float(toks[1][1]) >= 3 else 2
-    inputs = set()
-    exprs = []          # (tokens, parameter names in scope)
+    inputs, defined = set(), set()
+    exprs = []          # (tokens, parameter names in scope, called gate)
     scope, body_end = (), -1
     i = 0
     while i < len(toks):
@@ -235,6 +235,7 @@ def scan_angles(text):
                 params = tuple(t[1] for t in toks[j + 1:k] if t[0] == 'name')
                 j = k + 1
             if v == 'gate':
+                defined.add(toks[i + 1][1] if i + 1 < len(toks) else '')
                 while j < len(toks) and toks[j][1] != '{':
                     j += 1
                 if j >= len(toks):
@@ -256,19 +257,22 @@ def scan_angles(text):
             for a in _split_commas(toks[i + 1:k]):
                 if not a:
                     raise Refused('empty argument in %s(...)' % prev[1])
-                exprs.append((a, scope))
+                exprs.append((a, scope, prev[1]))
             i = k + 1
             continue
         i += 1
-    # parameters of gate definitions: bound = largest bound of any argument (iterated to a fixed point)
+    # parameters of gate definitions: bound = largest bound of any argument of a call of a DEFINED gate (iterated to a
+    # fixed point: a body may pass expressions of its parameters on to another defined gate)
     P = 1.0
     for _ in range(12):
         top = 1.0
-        for a, sc in exprs:
+        for a, sc, callee in exprs:
             names = {nm: P for nm in sc}
             for nm in inputs:
                 names.setdefault(nm, 1.0)
-            top = max(top, _eval(a, names, version).bound)
+            b = _eval(a, names, version).bound
+            if callee in defined:
+                top = max(top, b)
         if top <= P:
             return len(exprs)
         P = top
