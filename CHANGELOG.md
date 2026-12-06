@@ -63,7 +63,8 @@ H3 and H7 concern parts that are new in 0.9 (`rot fold`, the standard-reading ga
   `p((1e20+pi/4)-1e20)` was proved equal to `t`, `1/pi` and `tan(pi/8)` were read as 0 and -1 by rot, and `qoptct prove` skipped a
   gate written on the same line as `OPENQASM` / `include` / `qubit` / `barrier`.  The verify parser now splits statements at `;` and
   gives `&` precedence over `^` in conditions (OpenQASM 3).  `dyadic --exact-phase` needs OpenQASM 3 without U/u3/u2.
-  The Kaliski n = 256 canary evidence was regenerated for the changed `qoptct/verify` (22 counted, 13 targeted, as before).
+  The Kaliski n = 256 canary evidence was regenerated for the changed `qoptct/verify` (22 counted, 13 targeted, as before;
+  again after the AUD3 fixes, the same counts).
 * **`qoptct rot fold` / `qoptct dyadic prove` and OpenQASM 3 integer division** (audit AUD1). In OpenQASM 3 `n/d` of two integer
   literals is integer division (Qiskit reads `7/2` as 3). `rot fold` wrote large exact constants as `n/d` and read them back as exact
   fractions, so it answered PROVED for a file that every standard reader reads as another circuit; `dyadic prove` read `1/2*pi` as pi/2.

@@ -1,7 +1,7 @@
 {
  "n": 256,
  "p": 57896044618658097711785492504343953926634992332820282019728792003956564819949,
- "started": "2026-12-06T01:17:32Z",
+ "started": "2026-12-06T06:58:47Z",
  "canaries": [
   {
    "name": "T1 joint: first iteration, clearing of a",
@@ -19,7 +19,7 @@
     "x": 1,
     "reason": "a wire outside x/junk is not zero at the end"
    },
-   "sim_sec": 16.8,
+   "sim_sec": 12.8,
    "prove": "NOT_PROVED",
    "failure": "segment S6 (k=0, ops 14622..23081): wire 2049 does not end with the value of the contract",
    "prove_sec": 0.9,
@@ -41,10 +41,10 @@
     "x": 0,
     "reason": "a wire outside x/junk is not zero at the end"
    },
-   "sim_sec": 15.4,
+   "sim_sec": 13.1,
    "prove": "NOT_PROVED",
    "failure": "segment S6 (k=511, ops 11678708..11687167): wire 255 does not end with the value of the contract",
-   "prove_sec": 241.3,
+   "prove_sec": 728.7,
    "counted": true
   },
   {
@@ -63,10 +63,10 @@
     "x": 3618502788666131106986593281521497120414687020801267626233049500247285301248,
     "reason": "junk (history bits) differs from Qualtran"
    },
-   "sim_sec": 16.3,
+   "sim_sec": 13.6,
    "prove": "NOT_PROVED",
    "failure": "segment S1 (k=506, ops 11550211..11551750): wire 1024 does not end with the value of the contract",
-   "prove_sec": 238.6,
+   "prove_sec": 205.9,
    "counted": true
   },
   {
@@ -85,10 +85,10 @@
     "x": 3618502788666131106986593281521497120414687020801267626233049500247285301248,
     "reason": "junk (history bits) differs from Qualtran"
    },
-   "sim_sec": 15.2,
+   "sim_sec": 13.0,
    "prove": "NOT_PROVED",
    "failure": "segment S1 (k=506, ops 11550211..11551750): wire 2043 does not end with the value of the contract",
-   "prove_sec": 236.7,
+   "prove_sec": 263.9,
    "counted": true
   },
   {
@@ -107,10 +107,10 @@
     "x": 1099511627776,
     "reason": "wrong output x^-1*2^(2N) mod p"
    },
-   "sim_sec": 15.7,
+   "sim_sec": 11.5,
    "prove": "NOT_PROVED",
    "failure": "segment S2 (k=3, ops 70272..70294): wire 9784 does not end with the value of the contract",
-   "prove_sec": 1.2,
+   "prove_sec": 0.9,
    "counted": true
   },
   {
@@ -129,10 +129,10 @@
     "x": 1,
     "reason": "wrong output x^-1*2^(2N) mod p"
    },
-   "sim_sec": 15.6,
+   "sim_sec": 11.9,
    "prove": "NOT_PROVED",
    "failure": "segment S3 (k=5, ops 115946..120576): wire 14939 does not end with the value of the contract",
-   "prove_sec": 1.5,
+   "prove_sec": 1.3,
    "counted": true
   },
   {
@@ -154,7 +154,7 @@
    "sim_sec": 0.0,
    "prove": "NOT_PROVED",
    "failure": "segment S1 (k=1, ops 23081..24620): op 24233: erase condition violated",
-   "prove_sec": 0.9,
+   "prove_sec": 0.8,
    "counted": true
   },
   {
@@ -170,9 +170,9 @@
     ]
    },
    "witness": null,
-   "sim_sec": 15.4,
+   "sim_sec": 13.7,
    "prove": "CHAIN_PROVED",
-   "prove_sec": 251.8,
+   "prove_sec": 211.1,
    "counted": false
   },
   {
@@ -194,7 +194,7 @@
    "sim_sec": 0.1,
    "prove": "NOT_PROVED",
    "failure": "segment S5 (k=10, ops 237266..242882): op 238801: erase condition violated",
-   "prove_sec": 2.3,
+   "prove_sec": 1.7,
    "counted": true
   },
   {
@@ -213,10 +213,10 @@
     "x": 0,
     "reason": "wrong output x^-1*2^(2N) mod p"
    },
-   "sim_sec": 16.1,
+   "sim_sec": 12.7,
    "prove": "NOT_PROVED",
    "failure": "segment fin (k=None, ops 11687167..11690977): wire 663565 does not end with the value of the contract",
-   "prove_sec": 239.1,
+   "prove_sec": 198.4,
    "counted": true
   },
   {
@@ -235,10 +235,10 @@
     "x": 0,
     "reason": "wrong output x^-1*2^(2N) mod p"
    },
-   "sim_sec": 14.9,
+   "sim_sec": 12.3,
    "prove": "NOT_PROVED",
    "failure": "segment fin (k=None, ops 11687167..11690977): wire 666143 does not end with the value of the contract",
-   "prove_sec": 231.7,
+   "prove_sec": 197.8,
    "counted": true
   },
   {
@@ -257,10 +257,10 @@
     "x": 0,
     "reason": "wrong output x^-1*2^(2N) mod p"
    },
-   "sim_sec": 14.8,
+   "sim_sec": 12.3,
    "prove": "NOT_PROVED",
    "failure": "segment S6 (k=511, ops 11678708..11687167): wire 895 does not end with the value of the contract",
-   "prove_sec": 225.4,
+   "prove_sec": 195.2,
    "counted": true
   },
   {
@@ -279,10 +279,10 @@
     "x": 1,
     "reason": "op 11688696: erase condition violated"
    },
-   "sim_sec": 3.2,
+   "sim_sec": 2.8,
    "prove": "NOT_PROVED",
    "failure": "segment fin (k=None, ops 11687167..11690977): op 11688696: erase condition violated",
-   "prove_sec": 214.3,
+   "prove_sec": 191.6,
    "counted": true
   },
   {
@@ -301,7 +301,7 @@
     "x": 1,
     "reason": "wrong output x^-1*2^(2N) mod p"
    },
-   "sim_sec": 13.2,
+   "sim_sec": 12.1,
    "prove": "NOT_PROVED",
    "failure": "segment init (k=None, ops 0..255): wire 257 does not end with the value of the contract",
    "prove_sec": 0.6,
@@ -323,10 +323,10 @@
     "x": 22835963083295358096932575511191922182123945984,
     "reason": "wrong output x^-1*2^(2N) mod p"
    },
-   "sim_sec": 13.0,
+   "sim_sec": 12.5,
    "prove": "NOT_PROVED",
    "failure": "segment S2 (k=118, ops 2695262..2695284): wire 466 does not end with the value of the contract",
-   "prove_sec": 15.8,
+   "prove_sec": 15.6,
    "counted": true
   },
   {
@@ -342,10 +342,10 @@
     ]
    },
    "witness": null,
-   "sim_sec": 12.9,
+   "sim_sec": 12.5,
    "prove": "NOT_PROVED",
    "failure": "segment S6 (k=458, ops 10468930..10477389): wire 844025 does not end with the value of the contract",
-   "prove_sec": 169.8,
+   "prove_sec": 163.9,
    "counted": false
   },
   {
@@ -364,10 +364,10 @@
     "x": 4643737002478022032564907410944289390299458954886617791453503451907343205835,
     "reason": "op 7625683: erase condition violated"
    },
-   "sim_sec": 2.0,
+   "sim_sec": 1.9,
    "prove": "NOT_PROVED",
    "failure": "segment S2 (k=334, ops 7625678..7625700): op 7625683: erase condition violated",
-   "prove_sec": 86.5,
+   "prove_sec": 85.1,
    "counted": true
   },
   {
@@ -386,10 +386,10 @@
     "x": 288230376151711743,
     "reason": "op 6610380: erase condition violated"
    },
-   "sim_sec": 1.8,
+   "sim_sec": 1.6,
    "prove": "NOT_PROVED",
    "failure": "segment S5 (k=289, ops 6605720..6611336): op 6610380: erase condition violated",
-   "prove_sec": 57.6,
+   "prove_sec": 54.6,
    "counted": true
   },
   {
@@ -408,10 +408,10 @@
     "x": 1766847064778384329583297500742918515827483896875618958121606201292619776,
     "reason": "junk (history bits) differs from Qualtran"
    },
-   "sim_sec": 12.1,
+   "sim_sec": 12.3,
    "prove": "NOT_PROVED",
    "failure": "segment S5 (k=494, ops 11285050..11290666): wire 0 does not end with the value of the contract",
-   "prove_sec": 239.9,
+   "prove_sec": 182.6,
    "counted": true
   },
   {
@@ -430,10 +430,10 @@
     "x": 22835963083295358096932575511191922182123945984,
     "reason": "wrong output x^-1*2^(2N) mod p"
    },
-   "sim_sec": 12.7,
+   "sim_sec": 12.1,
    "prove": "NOT_PROVED",
    "failure": "segment S3 (k=398, ops 9086564..9091194): wire 227 does not end with the value of the contract",
-   "prove_sec": 154.7,
+   "prove_sec": 122.6,
    "counted": true
   },
   {
@@ -455,7 +455,7 @@
    "sim_sec": 0.2,
    "prove": "NOT_PROVED",
    "failure": "segment S3 (k=39, ops 892030..896660): op 895755: erase condition violated",
-   "prove_sec": 145.8,
+   "prove_sec": 5.0,
    "counted": true
   },
   {
@@ -471,9 +471,9 @@
     ]
    },
    "witness": null,
-   "sim_sec": 12.1,
+   "sim_sec": 11.9,
    "prove": "CHAIN_PROVED",
-   "prove_sec": 471.7,
+   "prove_sec": 190.7,
    "counted": false
   },
   {
@@ -492,10 +492,10 @@
     "x": 1,
     "reason": "wrong output x^-1*2^(2N) mod p"
    },
-   "sim_sec": 93.1,
+   "sim_sec": 12.2,
    "prove": "NOT_PROVED",
    "failure": "segment S4 (k=240, ops 5484686..5487246): wire 995 does not end with the value of the contract",
-   "prove_sec": 33.7,
+   "prove_sec": 29.2,
    "counted": true
   },
   {
@@ -511,9 +511,9 @@
     ]
    },
    "witness": null,
-   "sim_sec": 13.1,
+   "sim_sec": 11.2,
    "prove": "CHAIN_PROVED",
-   "prove_sec": 666.9,
+   "prove_sec": 188.1,
    "counted": false
   },
   {
@@ -532,10 +532,10 @@
     "x": 0,
     "reason": "op 10031347: erase condition violated"
    },
-   "sim_sec": 163.5,
+   "sim_sec": 2.4,
    "prove": "NOT_PROVED",
    "failure": "segment S5 (k=439, ops 10029620..10035236): op 10031347: erase condition violated",
-   "prove_sec": 425.3,
+   "prove_sec": 360.8,
    "counted": true
   },
   {
@@ -554,23 +554,23 @@
     "x": 1,
     "reason": "op 11557725: erase condition violated"
    },
-   "sim_sec": 3.2,
+   "sim_sec": 3.3,
    "prove": "NOT_PROVED",
    "failure": "segment S4 (k=506, ops 11556402..11558962): op 11557725: erase condition violated",
-   "prove_sec": 701.6,
+   "prove_sec": 217.6,
    "counted": true
   }
  ],
  "manifest": {
   "src": {
    "files": 7,
-   "sha256": "f531384113fa4caadd3455003b5866713865377b53c0127a6e37df09a87b7c40",
+   "sha256": "1179821a9c2c3a41464e51d2f9fa084b2db6c5ec7f0d6c88ba17c58d06b8968b",
    "each": {
     "kaliski/_client.py": "00b5156fc81f983af7c4e42c0596c92653ee97f127ce8fa2c4a17c3f823c2c9e",
     "kaliski/canary.py": "235971f1b3494dd94757be7068b46d95ff0c2175c59a65e1d42c85b919d77849",
     "kaliski/chain.py": "5c81f4cdb035109d02188c4f2f292aa0bfdb4595bf16ec6ec7951327e9945317",
     "kaliski/lemmas_z3.py": "5ac2cc16e386947998d2880177d7ada12574f3ec64491e126aaab7273d389c06",
-    "kaliski/lower.py": "0e9357dcb0add2f6384478b4002d2bde3fb47ca821a1831ade5e7b6a734cff2c",
+    "kaliski/lower.py": "4abfbabb0e6036bd606d86bc2f56f06569fe7cce073979049698771ee70812b3",
     "kaliski/pq.py": "501dab1e709e9631d99a23115fd71f8aa943869caa456fec1d1ca3ece852a3a2",
     "kaliski/run.py": "0b363c0642f50622532fc13aa939c22d04340b5f6a9a95e6ff99707a6e23c1d7"
    }
@@ -581,32 +581,32 @@
   },
   "qoptct": {
    "files": 28,
-   "sha256": "2aa4ea924a933b0df595161e41702fe02ab84c6afb55fa23a27fa55655208494",
+   "sha256": "beb6ac3a384b7e76f47c7a670ddedde92ffe222b5a70b07ae3cd91fa033547ea",
    "each": {
-    "qoptct/verify/__init__.py": "14f3dfd12a114c4225b8363bb033279e5a4953bf4f8fd4e3a172f287081ccf22",
+    "qoptct/verify/__init__.py": "b8be9db7dcccbe0eca82533010009025514639247aba9baa77197f8af9ca8375",
     "qoptct/verify/__main__.py": "321fc6e3bf8e5f2cbe6ac6d2c3f5a1c9d277fd25e9b8acbf2b574e6d052f70f8",
     "qoptct/verify/_limits.py": "c83f23dd70df5f1466671aaaca7e4aeff5a2033d32a8c498f0c467bdf319ae81",
-    "qoptct/verify/_parse.py": "8ad53aae3bacc2d004760acdc708106e3523797b3bc118da3b891fb9fc2a66f4",
+    "qoptct/verify/_parse.py": "2360606e55a4825ac33797d7fd1a2619eb26cfc04908a2c272bc1c33c9db2dd6",
     "qoptct/verify/_worker.py": "11dbecfcc66b7235226158cfcf987396c1c96261354ca79f0f9d99142bcfcdb3",
-    "qoptct/verify/algebra.py": "87ddfbd67d3726382005aef05bf94494578faa661e9676163344a41cb504ff88",
+    "qoptct/verify/algebra.py": "73c37db3af5af6352c694deb1716baa91617f6802149e3b76a15043a99c1cdbd",
     "qoptct/verify/arith.py": "5c50c6cec6c09a622ac3ddf248c99c9a88901a9f7201a31a617ed1a35584f669",
     "qoptct/verify/arith_gens.py": "6842bfcaaefa49ddea98133cd079bde5d01cec468fdf6e8bc38df4a7b8124495",
     "qoptct/verify/bdd.py": "afaf4b295861cd289b894b0463daf96c010f849d8dfda3942e3f7873e0864ae5",
     "qoptct/verify/branchsim.py": "305e0e75d7bbbc237f99a814b0f5d93f006be1d526184b00d3bde117d3dcd916",
-    "qoptct/verify/cli.py": "a24f54ce01de7f472546400c03dcaeb3abc1545cdbc981bc4162cb669364b3de",
-    "qoptct/verify/compose/__init__.py": "a1aed8de7d5c04472b5125b5a8910f0b79edc15f5f3e81743d3418fa82827a74",
+    "qoptct/verify/cli.py": "dbb5933ae8767f6f791ddb740d59d233e750ce62b0b9e4dd7205ebf872392c62",
+    "qoptct/verify/compose/__init__.py": "f08886dd186f5d812764d1c5a7d094f2713268347774f7a45a398640c2db333f",
     "qoptct/verify/compose/__main__.py": "700508352d8c688e43932c9d4434e48648a153e4300f842f54626a3feb4771d9",
     "qoptct/verify/compose/bv.py": "c0a01d26786a57c957916a4075285842aa25804686db8b3005eba8ddf99c7bde",
-    "qoptct/verify/compose/ecadd.py": "08f7340a5166005e468b5811e8cf31a6787c4179b9db4fc60308306b2a735ca7",
+    "qoptct/verify/compose/ecadd.py": "469134752cc0c1bae0d149b37708465182bf910f6fc4826e38d422263f2f2c07",
     "qoptct/verify/compose/ecmath.py": "d07a40c60a52896dac04c213247558bfc16f1754aaa3614b9a4a4cd8738a141c",
     "qoptct/verify/compose/kal.py": "ffdf68f1e992e8417960f487a502a1f06e72feebf1956363c4769ad4c4d3a531",
     "qoptct/verify/compose/lemmas_z3.py": "4dda8255e3b1aab4ccac29ddd31788e931c2905e2cce2e1979ffe24363a169ea",
-    "qoptct/verify/compose/lift.py": "1ab7d035d5297cd7dc0af057e4d35d98400b79c4f1cf156927eb7206753c5d8b",
+    "qoptct/verify/compose/lift.py": "9f933e943d95d3ddfe95cd318078823b3af6d86dac485217a3a70f975dcaf0aa",
     "qoptct/verify/compose/walker.py": "402f59412bba5a77c620ca799353509797e82b6f7b787e903b599b6c47237d32",
     "qoptct/verify/dense.py": "4e5bd287b59c7a6b4a651fa80117df3a3b6d271ae0402b1fa079d0a29992b5f2",
-    "qoptct/verify/exact2.py": "a21df1922915e6d0690e42fc24f9a82dc9ce2589e5f7e76df3058f8b9a4038cf",
+    "qoptct/verify/exact2.py": "fb480115c6c5a6fe03298b532b25f75012467a40e1baccce5c54c1c7141debff",
     "qoptct/verify/fastsim.py": "01184f89bf297fd7632d8061fa8483358f1db488cd81668f9a3f1324b0c167cf",
-    "qoptct/verify/kprove.py": "c8db3a5229801f33cfe961d2abc654ba98cd57d90eec9d889fed7993d50e8250",
+    "qoptct/verify/kprove.py": "49c3cdf6ed8caa5325ffa9c9ee34c00bfdd5e57ffea06fa04ca86c660db71398",
     "qoptct/verify/ksym.py": "69d76b194697d6e6bbedde5bdf44e9d39bf6a3a167f7f4834c380c29ab679293",
     "qoptct/verify/miter.py": "0bb337c5b2f3c2ac3b6b8e6ce91065c74ada7c87f6ce63fd8c1940717b9324be",
     "qoptct/verify/pathsum.py": "f93102bce5d6c36271e23f1b28536eb4c114246918c5d556d27c28caa54752c7",
@@ -622,5 +622,5 @@
  },
  "counted": 22,
  "targeted_counted": 13,
- "sec": 5580.3
+ "sec": 4596.9
 }
