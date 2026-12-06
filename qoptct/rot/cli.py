@@ -105,6 +105,70 @@ def fold_text(text, version_out=None, budget=60.0, exact=False):
     return None, rep
 
 
+def _read(path):
+    try:
+        with open(path, encoding='utf-8') as fh:
+            return fh.read()
+    except (OSError, UnicodeDecodeError) as e:
+        print('error: cannot read %s: %s' % (path, e), file=sys.stderr)
+        return None
+
+
+def _dump_report(path, rep):
+    if path:
+        with open(path, 'w', encoding='utf-8') as fh:
+            json.dump(rep, fh, indent=1, default=str)
+
+
+def _main_check(a):
+    from .epsilon import check_texts
+    ref, real = _read(a.ref), _read(a.real)
+    if ref is None or real is None:
+        return EXIT_INPUT
+    try:
+        rep = check_texts(ref, real, a.eps, a.budget, a.ulps)
+    except (Unsupported, QasmError, ValueError) as e:
+        print('error: %s: %s' % (type(e).__name__, e), file=sys.stderr)
+        return EXIT_INPUT
+    rep.update(ref=a.ref, real=a.real)
+    code = EXIT_OK if rep['status'] in ('PROVED', 'PROVED-WITHIN-EPS') else EXIT_NOT_PROVED
+    rep['exit_code'] = code
+    _dump_report(a.report, rep)
+    b = rep.get('bound', {})
+    if rep['status'] == 'PROVED-WITHIN-EPS':
+        print('PROVED-WITHIN-EPS %s: rigorous bound %s (up to a global phase), twin proved by %s'
+              % (a.eps, b.get('total_upper'), rep['proof'].get('method')))
+    elif rep['status'] == 'PROVED':
+        print('PROVED (exact, up to a global phase) by %s' % rep['proof'].get('method'))
+    else:
+        print('NOT PROVED: %s' % rep.get('why'))
+    return code
+
+
+def _main_synth(a):
+    from .synth import synth_text
+    text = _read(a.input)
+    if text is None:
+        return EXIT_INPUT
+    try:
+        out_text, rep = synth_text(text, a.eps, fold_first=not a.no_fold, version_out=a.qasm, budget=a.budget)
+    except (Unsupported, QasmError, ValueError) as e:
+        print('error: %s: %s' % (type(e).__name__, e), file=sys.stderr)
+        return EXIT_INPUT
+    rep.update(input=a.input, output=a.output)
+    with open(a.output, 'w', encoding='utf-8') as fh:
+        fh.write(out_text if out_text is not None else text)
+    code = EXIT_OK if out_text is not None else EXIT_NOT_PROVED
+    rep['exit_code'] = code
+    _dump_report(a.report, rep)
+    if out_text is not None:
+        print('PROVED-WITHIN-EPS %s: %d rotations -> T count %d, rigorous total bound %s'
+              % (a.eps, rep['rotations'], rep['t_count'], rep['bound']['total_upper']))
+    else:
+        print('NOT PROVED: %s; the input was written to %s unchanged' % (rep.get('why'), a.output))
+    return code
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog='qoptct rot', description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -119,10 +183,38 @@ def main(argv):
     f.add_argument('--exact-angles', action='store_true',
                    help='print radian constants that are not floats as exact fractions n.0/d.0 (default: float if the '
                         'plain float rendering also proves)')
+    c = sp.add_parser('check', help='is REAL equal to REF exactly (PROVED) or within a rigorous eps (PROVED-WITHIN-EPS)?',
+                      description='Compare REAL (e.g. the float output of another compiler) with REF.  Each float of '
+                      'REAL is snapped to the nearest candidate (k pi/4, +-a, +-a+-b with a, b angles of REF, within '
+                      '--ulps units in the last place) to build an exact twin; the twin must be PROVED equal to REF and '
+                      'the rigorous bound ||REAL - twin|| (operator norm, up to a global phase) must be <= --eps.  '
+                      'Exit 0 PROVED or PROVED-WITHIN-EPS, 2 not proved, 3 input error.')
+    c.add_argument('ref', help='reference OpenQASM 2/3 file (e.g. the input of the compiler)')
+    c.add_argument('real', help='OpenQASM 2/3 file to check (e.g. the output of the compiler)')
+    c.add_argument('--eps', default='1e-12', help='allowed distance (decimal text, exact; default 1e-12)')
+    c.add_argument('--ulps', type=int, default=64, help='snap tolerance in units in the last place (default 64)')
+    c.add_argument('--budget', type=float, default=60.0, help='seconds for the proof of the twin (default 60)')
+    c.add_argument('--report', help='write a JSON report here')
+    s = sp.add_parser('synth', help='synthesise every arbitrary rotation in Clifford+T with a rigorous total error',
+                      description='Fold rotations, then replace every rotation that is not a multiple of pi/4 by a '
+                      'Clifford+T word (Ross-Selinger gridsynth via Qiskit); certificate checked independently: exact '
+                      'word matrices, rigorous bound, exact twin PROVED.  Exit 0 PROVED-WITHIN-EPS (output written), '
+                      '2 not proved (the INPUT is written to the output path), 3 input error.')
+    s.add_argument('input', help='OpenQASM 2 or 3 file without parameters')
+    s.add_argument('-o', '--output', required=True)
+    s.add_argument('--eps', default='1e-10', help='total allowed distance for the whole circuit (default 1e-10)')
+    s.add_argument('--no-fold', action='store_true', help='do not merge rotations before the synthesis')
+    s.add_argument('--qasm', type=int, choices=[2, 3], help='output version (default: the version of the input)')
+    s.add_argument('--budget', type=float, default=60.0, help='seconds for the proof of the twin (default 60)')
+    s.add_argument('--report', help='write a JSON report (with the certificate) here')
     try:
         a = p.parse_args(argv)
     except SystemExit as e:
         return EXIT_INPUT if e.code else 0
+    if a.cmd == 'check':
+        return _main_check(a)
+    if a.cmd == 'synth':
+        return _main_synth(a)
     try:
         with open(a.input, encoding='utf-8') as fh:
             text = fh.read()
