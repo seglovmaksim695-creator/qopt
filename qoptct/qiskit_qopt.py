@@ -338,3 +338,163 @@ class QoptMeasPass(TransformationPass):
                     out.cz(a, b); out.x(t)
                 k += 1
         return circuit_to_dag(out)
+
+
+# ======================================================================================= rotations (qoptct.rot)
+class QoptRotPass(TransformationPass):
+    """Rotation optimizer: circuits with Rz(theta), P, Rx, Ry, U, CP, CRZ ... and free Parameters are NOT walls.
+
+    Maximal runs of gates that qoptct.rot understands (everything except measurements, resets, control flow, unknown
+    gates, barriers) are read with EXACT angles (a Parameter stays a symbol), optimized (phase folding, Clifford
+    angles cleaned, inverse neighbours cancelled, CX pass) and replaced ONLY if
+
+    * the circuit that is really returned (read back from the new Qiskit objects) is PROVED equal to the old run for every
+      value of every Parameter (qoptct.rot.sympath.prove: aligned path sums / interleaved miter / interpolation);
+      with ``require_proof=False`` a run that is only checked numerically (Operator on random parameter values, at most
+      10 qubits) is replaced too and labelled ``checked-numeric``,
+    * it is strictly cheaper by (CX, non-Clifford rotations, size).
+
+    Parameters are kept as Parameters of the same names.  Floats within 32 ulp of a multiple of pi/2^k are read as that
+    exact multiple (``last["input_snapped"]`` counts them; the proof is about the snapped reading).
+
+    Args:
+        fast: work budget per run (default True): CX pass work 5e6 units, proof 10 s.  False: 5e7 units, proof 60 s.
+        require_proof: default True.
+        cx: run the CX pass (default True).
+        max_gates: runs longer than this are left alone (default 200000).
+    After ``run``: ``last`` with runs, replaced, verified, verification (weakest label among replaced runs, None if
+    nothing replaced), up_to_global_phase, cx_before/cx_after, arbitrary_before/arbitrary_after, t_before/t_after, input_snapped.
+    """
+
+    def __init__(self, fast=True, require_proof=True, cx=True, max_gates=200000, proof_sec=None, work=None):
+        super().__init__()
+        self.fast = bool(fast)
+        self.require_proof = require_proof
+        self.cx = cx
+        self.max_gates = max_gates
+        self.proof_sec = proof_sec if proof_sec is not None else (10.0 if fast else 60.0)
+        self.work = work if work is not None else (5e6 if fast else 5e7)
+        self.last = None
+
+    @staticmethod
+    def _ok(ins):
+        from .rot.qasm import GATES, ALIASES
+        op = ins.operation
+        if ins.clbits or getattr(op, "condition", None) is not None or getattr(op, "blocks", None):
+            return False
+        nm = ALIASES.get(op.name, op.name)
+        if nm == "global_phase":
+            return True
+        return nm in GATES
+
+    def run(self, dag):
+        qc = dag_to_circuit(dag)
+        stats = {"runs": 0, "replaced": 0, "labels": [], "cx_before": 0, "cx_after": 0, "arbitrary_before": 0,
+                 "arbitrary_after": 0, "t_before": 0, "t_after": 0, "input_snapped": 0, "unknown": 0, "skipped_runs": 0}
+        runs, cur = [], []
+        for ins in qc.data:
+            if self._ok(ins):
+                cur.append(ins)
+            else:
+                if cur:
+                    runs.append(cur)
+                runs.append(ins)
+                cur = []
+        if cur:
+            runs.append(cur)
+        out = qc.copy_empty_like()
+        for r in runs:
+            if not isinstance(r, list):
+                out.append(r.operation, r.qubits, r.clbits)
+                continue
+            stats["runs"] += 1
+            new = None
+            try:
+                new = self._rot_run(qc, r, stats)
+            except ImportError:
+                raise
+            except Exception:           # never break a transpilation: keep the run as it is
+                stats["skipped_runs"] += 1
+            if new is None:
+                for ins in r:
+                    out.append(ins.operation, ins.qubits, ins.clbits)
+            else:
+                sub, qubits = new
+                for ins in sub.data:
+                    out.append(ins.operation, [qubits[sub.find_bit(q).index] for q in ins.qubits])
+                out.global_phase = out.global_phase + sub.global_phase
+        stats["verified"] = stats["replaced"] > 0
+        if not stats["replaced"]:
+            stats["skipped"] = "no proven improvement"
+        weakest = None
+        for lab in stats.pop("labels"):
+            weakest = lab if weakest is None else qoptct._weaker(weakest, lab)
+        stats["verification"] = weakest
+        self.last = stats
+        if not stats["replaced"]:
+            return dag
+        return circuit_to_dag(out)
+
+    def _rot_run(self, qc, run, stats):
+        from .rot.cli import counts
+        from .rot.opt import name_gates, optimize_prims
+        from .rot.qasm import from_qiskit_circ, prims_to_circ, to_qiskit_circ
+        from .rot.sympath import prove
+        if len(run) > self.max_gates:
+            stats["skipped_runs"] += 1
+            return None
+        qubits = sorted({q for ins in run for q in ins.qubits}, key=lambda q: qc.find_bit(q).index)
+        if not qubits:
+            return None
+        loc = {q: i for i, q in enumerate(qubits)}
+        sub = QuantumCircuit(len(qubits))
+        for ins in run:
+            sub.append(ins.operation, [sub.qubits[loc[q]] for q in ins.qubits])
+        circ = from_qiskit_circ(sub, snap=True)
+        stats["input_snapped"] += circ.rec.get("n_float", 0)
+        n, prims = circ.prims()
+        newp = optimize_prims(n, prims, cx=self.cx, work=self.work)
+        b, a = counts(prims), counts(newp)
+        cb = (b["cx_total"], b["arbitrary"] + b["t_like"], len(prims))
+        ca = (a["cx_total"], a["arbitrary"] + a["t_like"], len(newp))
+        if not ca < cb or a["cx_total"] > b["cx_total"] or a["arbitrary"] > b["arbitrary"]:
+            return None
+        oc = prims_to_circ(n, newp, "p", circ.params, None, [], 0)
+        oc.gates = name_gates(oc.gates)
+        syms = {p.name: p for p in qc.parameters}
+        new = to_qiskit_circ(oc, symbols=syms)
+        # PROOF of what is really returned: read the new Qiskit circuit back (exact angles, Parameters as atoms)
+        back = from_qiskit_circ(new, snap=True)
+        _, prims2 = back.prims()
+        r = prove(n, prims2, prims, self.proof_sec)
+        if r["verdict"] == "PROVED":
+            label = "proved-exact"
+            gz = r.get("global_phase_zero") is True
+        elif not self.require_proof and n <= PHASE_MAX_QUBITS and self._numeric_equal(sub, new):
+            label, gz = "checked-numeric", False
+        else:
+            if r["verdict"] != "PROVED":
+                stats["unknown"] += 1
+            return None
+        stats["labels"].append(label)
+        stats["replaced"] += 1
+        stats["up_to_global_phase"] = stats.get("up_to_global_phase", False) or not gz
+        stats["cx_before"] += b["cx_total"]; stats["cx_after"] += a["cx_total"]
+        stats["arbitrary_before"] += b["arbitrary"]; stats["arbitrary_after"] += a["arbitrary"]
+        stats["t_before"] += b["t_like"]; stats["t_after"] += a["t_like"]
+        return new, qubits
+
+    @staticmethod
+    def _numeric_equal(old, new, trials=2):
+        import random
+        from qiskit.quantum_info import Operator
+        rng = random.Random(1)
+        for _ in range(trials):
+            bind = {p: rng.uniform(-3, 3) for p in set(old.parameters) | set(new.parameters)}
+            A = Operator(old.assign_parameters(bind) if bind else old).data
+            B = Operator(new.assign_parameters(bind) if bind else new).data
+            k = np.argmax(np.abs(A))
+            ph = B.flat[k] / A.flat[k]
+            if abs(abs(ph) - 1) > 1e-8 or not np.allclose(B, ph * A, atol=1e-8):
+                return False
+        return True
