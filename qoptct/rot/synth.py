@@ -18,7 +18,8 @@ The certificate is not trusted: a wrong certificate makes the proof or the bound
 from fractions import Fraction
 
 from .angle import Ang
-from .epsilon import STATUS_EPS, TwinMismatch, bound_pairs, decide, prove_twin, strip_gph, to_fraction
+from .epsilon import (STATUS_EPS, TwinMismatch, add_proof_bound, bound_pairs, decide, prove_twin, strip_gph,
+                      to_fraction)
 from .rigorous import NotNumeric, fmt_up
 from .zomega import WORD_GATES, BadWord, word_distance_upper
 
@@ -118,13 +119,14 @@ def verify_synth(in_text, out_text, cert, eps, budget=60.0):
         return fail('no bound for the reading of the input: %s' % ex)
     total += b_in
     _, p_tw = tw.prims()
-    r = prove_twin(n, p_tw, p_in_s, budget)
+    r = prove_twin(n, p_tw, p_in_s, budget, with_bound=False)      # the synthesis twin must be EXACT
+    verdict, total = add_proof_bound(r, total)
     rep['proof'] = {k: v for k, v in r.items() if k != 'tried'}
     if r.get('tried'):
         rep['proof']['tried'] = [list(map(str, t)) for t in r['tried']]
     rep['bound'] = dict(total=str(total), total_upper=fmt_up(total), input_reading=fmt_up(b_in),
                         words=len(terms), largest_word=fmt_up(max(terms)) if terms else '0')
-    rep['status'], why = decide(r['verdict'], total, eps)
+    rep['status'], why = decide(verdict, total, eps)
     if why:
         rep['why'] = why
     rep['time'] = round(time.time() - t0, 3)

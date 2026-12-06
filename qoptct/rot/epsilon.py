@@ -171,17 +171,19 @@ def snap_twin(real, ref, ulps=64):
     return twin, rec
 
 
-def prove_twin(n, twin_prims, ref_prims, budget=60.0):
+def prove_twin(n, twin_prims, ref_prims, budget=60.0, with_bound=True):
     """Exact proof (up to a global phase, for every value of every symbol) of TWIN == REF: the existing pipeline
     qoptct.rot.sympath.prove, then the Pauli-frame normal form (qoptct.rot.pauliframe; for rewritten H / CX
-    skeletons, e.g. Qiskit O3).  -> dict(verdict, method, ...)"""
+    skeletons, e.g. Qiskit O3).  -> dict(verdict, method, ...).  With with_bound, the frame prover may also answer
+    PROVED_UP_TO_BOUND with a rigorous `extra_bound` (same Clifford frame and Pauli rotations, angles that differ
+    numerically); the caller must add extra_bound to its eps bound."""
     from .pauliframe import prove_frame
     from .sympath import prove
     r = prove(n, twin_prims, ref_prims, budget)
     if r['verdict'] == 'PROVED':
         return r
-    f = prove_frame(n, twin_prims, ref_prims)
-    if f['verdict'] == 'PROVED':
+    f = prove_frame(n, twin_prims, ref_prims, with_bound=with_bound)
+    if f['verdict'] in ('PROVED', 'PROVED_UP_TO_BOUND'):
         return f
     f['tried'] = list(r.get('tried') or []) + [('pauli-frame', f.get('why'))]
     f['verdict'] = r['verdict'] if r['verdict'] != 'PROVED' else 'UNKNOWN'
@@ -200,8 +202,16 @@ def to_fraction(eps):
     return e
 
 
+def add_proof_bound(proof, total):
+    """total + the extra bound of a PROVED_UP_TO_BOUND proof -> (verdict for decide, total)"""
+    if proof.get('verdict') == 'PROVED_UP_TO_BOUND':
+        return 'PROVED', total + Fraction(proof['extra_bound'])
+    return proof.get('verdict'), total
+
+
 def decide(proof_verdict, total, eps):
-    """The one place where the status is decided.  -> (status, why)"""
+    """The one place where the status is decided.  -> (status, why).  proof_verdict must be 'PROVED' for an exact
+    proof of the twin (after add_proof_bound for PROVED_UP_TO_BOUND)."""
     if proof_verdict != 'PROVED':
         return 'NOT_PROVED', 'the exact twin is not proved equal to the reference (%s)' % proof_verdict
     if total == 0:
@@ -250,13 +260,14 @@ def check_texts(ref_text, real_text, eps, budget=60.0, ulps=64):
         rep.update(status='NOT_PROVED', why='no bound: %s' % e, time=round(time.time() - t0, 3))
         return rep
     r = prove_twin(n, p_twin, p_ref_s, budget)
-    total = b_ref + b_out
+    verdict, total = add_proof_bound(r, b_ref + b_out)
     rep['proof'] = {k: v for k, v in r.items() if k != 'tried'}
     if r.get('tried'):
         rep['proof']['tried'] = [list(map(str, t)) for t in r['tried']]
     rep['bound'] = dict(total=str(total), total_upper=fmt_up(total), reference_reading=fmt_up(b_ref),
-                        real_vs_twin=fmt_up(b_out), n_terms=len(terms))
-    rep['status'], why = decide(r['verdict'], total, eps)
+                        real_vs_twin=fmt_up(b_out), twin_vs_reference=fmt_up(Fraction(r.get('extra_bound', 0))),
+                        n_terms=len(terms))
+    rep['status'], why = decide(verdict, total, eps)
     if why:
         rep['why'] = why
     rep['time'] = round(time.time() - t0, 3)

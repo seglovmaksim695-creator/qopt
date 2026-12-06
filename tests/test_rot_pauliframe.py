@@ -113,7 +113,7 @@ def test_decomposition_and_normal_form_reproduce_the_circuit(n):
         env = {'p:a': rng.uniform(-3, 3), 'p:b': rng.uniform(-3, 3)}
         U = dense(n, prims, env)
         F, rots = PF.frame_of(n, prims)
-        for label, rr in (('raw', rots), ('canon', PF._canon(F, rots))):
+        for label, rr in (('raw', rots), ('canon', PF._canon(F, rots)[0])):
             if label == 'canon':
                 F2 = F
             else:
@@ -193,3 +193,46 @@ def test_rewrites_proved_and_mutants_never(n):
         assert PF.prove_frame(n, m, a)['verdict'] != 'PROVED', m
         rejected += 1
     assert proved == 80 and rejected > 30
+
+
+def _perturb(rng, prims, delta):
+    out = []
+    for p in prims:
+        if p[0] == 'ph' and rng.random() < 0.5:
+            out.append(('ph', p[1], p[2] + Ang({'rad': Fraction(rng.uniform(-delta, delta))})))
+        else:
+            out.append(p)
+    return out
+
+
+def dist(A, B):
+    a = np.sort(np.angle(np.linalg.eigvals(B.conj().T @ A)))
+    gaps = np.diff(np.concatenate([a, [a[0] + 2 * np.pi]]))
+    return float(2 * np.sin((2 * np.pi - gaps.max()) / 4))
+
+
+@pytest.mark.parametrize('n', [1, 2, 3])
+def test_bound_mode_is_above_dense_distance(n):
+    """rewritten + slightly perturbed circuits: PROVED_UP_TO_BOUND with extra_bound >= the dense distance; the exact
+    mode never says PROVED for them; a tampered bound (a tenth) is caught by the dense check at least once"""
+    rng = random.Random(70 + n)
+    seen = caught = 0
+    for _ in range(60):
+        a = rand_prims(rng, n, rng.randint(1, 15))
+        b = _perturb(rng, rewrite(rng, n, a), 3e-11)
+        env = {'p:a': rng.uniform(-3, 3), 'p:b': rng.uniform(-3, 3)}
+        d = dist(dense(n, b, env), dense(n, a, env))
+        r = PF.prove_frame(n, b, a, with_bound=True)
+        if r['verdict'] == 'PROVED':
+            assert d < 1e-12
+            continue
+        if r['verdict'] == 'UNKNOWN':
+            continue
+        assert r['verdict'] == 'PROVED_UP_TO_BOUND', r
+        bd = float(r['extra_bound'])
+        assert d <= bd * (1 + 1e-9) + 1e-14, (d, bd)
+        assert PF.prove_frame(n, b, a)['verdict'] != 'PROVED'
+        seen += 1
+        if d > bd / 10 * (1 + 1e-9) + 1e-14:
+            caught += 1
+    assert seen > 20 and caught > 0

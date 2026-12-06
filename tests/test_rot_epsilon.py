@@ -213,8 +213,17 @@ def test_check_exact_equal_is_proved():
 def test_canary_wrong_twin_is_not_proved():
     ref, real = _o3_like()
     bad = real.replace('rz(%r) q[1]' % (0.7 + 0.2), 'rz(%r) q[1]' % (0.7 + 0.2 + 1e-9))
-    r = E.check_texts(ref, bad, '1e-6', 30)          # 1e-9 is far more than 64 ulp: not snapped -> twin not proved
+    # 1e-9 is far more than 64 ulp: not snapped; the twin keeps the float, the exact provers fail, the Pauli-frame
+    # prover finds the same rotations and bounds the angle difference honestly (>= the dense distance 5e-10)
+    r = E.check_texts(ref, bad, '1e-14', 30)
     assert r['status'] == 'NOT_PROVED'
+    r = E.check_texts(ref, bad, '1e-6', 30)
+    assert r['status'] == E.STATUS_EPS and r['proof']['method'] == 'pauli-frame+angle-bound'
+    assert dist(dense(bad), dense(ref)) <= float(Fraction(r['bound']['total'])) * (1 + 1e-9) + 1e-14
+    # an EXACT proof is never claimed for it
+    r2 = E.prove_twin(2, *[__import__('qoptct.rot.qasm', fromlist=['loads']).loads(t, snap=False).prims()[1]
+                           for t in (bad, ref)], budget=10, with_bound=False)
+    assert r2['verdict'] != 'PROVED'
     # with a huge snap tolerance the twin is the right one and proved, but the bound is honest (>= 5e-10)
     r = E.check_texts(ref, bad, '1e-14', 30, ulps=10 ** 9)
     assert r['status'] == 'NOT_PROVED' and 'exceeds eps' in r['why']

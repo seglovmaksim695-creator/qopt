@@ -175,10 +175,36 @@ def frame_of(n, prims):
     return F, rots
 
 
-def _canon(F, rots, max_rounds=10000):
-    """merge / extract Clifford parts until stable.  -> rotation list or None (gave up)."""
+def _snap_rad(rots, tol):
+    """Replace the radian part r of an angle by m pi/4 when |r - m pi/4| <= tol (float test only chooses).  Changes the
+    operator: ||exp(-i t P) - exp(-i t' P)|| = 2|sin((t - t')/2)| <= |t - t'|; the rigorous sum is returned."""
+    import math
+    from .rigorous import ang_abs_upper
+    err = Fraction(0)
+    out = []
+    for P, th in rots:
+        r = th.c.get('rad')
+        if r:
+            m = round(float(r) / (math.pi / 4))
+            if abs(float(r) - m * math.pi / 4) <= tol:
+                d = dict(th.c)
+                del d['rad']
+                new = Ang(d) + Ang.pi(Fraction(m, 4))
+                err += ang_abs_upper(th - new)
+                th = new
+        out.append((P, th))
+    return out, err
+
+
+def _canon(F, rots, max_rounds=10000, snap_tol=None):
+    """merge / extract Clifford parts until stable.  -> (rotation list, err) or (None, err) (gave up).  err = 0 unless
+    snap_tol is given (approximate normal form, see _snap_rad)."""
     rots = list(rots)
+    err = Fraction(0)
     for _ in range(max_rounds):
+        if snap_tol is not None:
+            rots, e = _snap_rad(rots, snap_tol)
+            err += e
         L = []
         for P, th in rots:
             j = len(L) - 1
@@ -209,8 +235,13 @@ def _canon(F, rots, max_rounds=10000):
                 break
         rots = L
         if not changed:
-            return rots
-    return None
+            if snap_tol is not None:
+                rots2, e = _snap_rad(rots, snap_tol)
+                if e or rots2 != rots:
+                    rots, err = rots2, err + e
+                    continue
+            return rots, err
+    return None, err
 
 
 def _key(r):
@@ -235,30 +266,58 @@ def _lex(rots):
     return out
 
 
-def normal_form(n, prims):
-    """-> (frame key, canonical rotation list) or None"""
+def normal_form(n, prims, snap_tol=None):
+    """-> (frame key, canonical rotation list, err) or None.  err (Fraction) bounds min_phi ||U - e^{i phi} NF||
+    (0 for the exact normal form, snap_tol=None)."""
     F, rots = frame_of(n, prims)
-    rots = _canon(F, rots)
+    rots, err = _canon(F, rots, snap_tol=snap_tol)
     if rots is None:
         return None
-    return F.key(), [(r[0], r[1]) for r in _lex(rots)]
+    return F.key(), [(r[0], r[1]) for r in _lex(rots)], err
 
 
-def prove_frame(n, out_prims, ref_prims, max_rotations=3000):
-    """OUT == e^{i phi} REF for every value of every symbol?  -> dict(verdict=PROVED|UNKNOWN, method, why)"""
+def prove_frame(n, out_prims, ref_prims, max_rotations=3000, with_bound=False):
+    """OUT == e^{i phi} REF for every value of every symbol?  -> dict(verdict=PROVED|UNKNOWN, method, why).
+    with_bound=True: when the normal forms have the same Clifford and the same Pauli rotations in the same order but
+    some angles differ (numerically), verdict PROVED_UP_TO_BOUND with a rigorous extra_bound (Fraction) on
+    min_phi ||OUT - e^{i phi} REF||."""
     import time
     t0 = time.time()
     for p in (out_prims, ref_prims):
         if sum(1 for q in p if q[0] == 'ph') > max_rotations:
             return dict(verdict='UNKNOWN', method='pauli-frame', why='too many phases', time=0.0)
-    a = normal_form(n, out_prims)
-    b = normal_form(n, ref_prims)
+    tol = 1e-10 if with_bound else None
+    a = normal_form(n, out_prims, tol)
+    b = normal_form(n, ref_prims, tol)
     t = round(time.time() - t0, 3)
     if a is None or b is None:
         return dict(verdict='UNKNOWN', method='pauli-frame', why='normal form not reached', time=t)
     if a[0] != b[0]:
         return dict(verdict='UNKNOWN', method='pauli-frame', why='different Clifford frames', time=t)
-    if len(a[1]) != len(b[1]) or any(x[0] != y[0] or x[1] != y[1] for x, y in zip(a[1], b[1])):
+    if len(a[1]) != len(b[1]) or any(x[0] != y[0] for x, y in zip(a[1], b[1])):
         return dict(verdict='UNKNOWN', method='pauli-frame', why='different rotation lists (%d, %d)'
                     % (len(a[1]), len(b[1])), time=t)
-    return dict(verdict='PROVED', method='pauli-frame', rotations=len(a[1]), time=t, global_phase=None)
+    if all(x[1] == y[1] for x, y in zip(a[1], b[1])) and not a[2] and not b[2]:
+        return dict(verdict='PROVED', method='pauli-frame', rotations=len(a[1]), time=t, global_phase=None)
+    if not with_bound:
+        return dict(verdict='UNKNOWN', method='pauli-frame', why='same Pauli rotations, different angles', time=t)
+    # Same Clifford C and the same Pauli rotations in the same order; only angles differ:
+    #   || C prod exp(-i s_j P_j) - e^{i phi} C prod exp(-i t_j P_j) ||  <=  sum_j 2|sin((s_j - t_j)/2)|
+    #                                                                     <=  sum_j |s_j - t_j - k_j pi|
+    # (unitary invariance + triangle inequality; exp(-i(t + k pi)P) = (-1)^k exp(-i t P); any integer k_j).
+    import math
+    from .rigorous import NotNumeric, ang_abs_upper
+    bound = a[2] + b[2]                 # costs of the approximate normal forms (_snap_rad), rigorous
+    for x, y in zip(a[1], b[1]):
+        d = x[1] - y[1]
+        if not d.c:
+            continue
+        if not set(d.c) <= {'pi', 'rad'}:
+            return dict(verdict='UNKNOWN', method='pauli-frame', why='angles differ in a parameter', time=t)
+        k = round(d.value() / math.pi)
+        try:
+            bound += ang_abs_upper(d - Ang.pi(k))
+        except NotNumeric:          # pragma: no cover (checked above)
+            return dict(verdict='UNKNOWN', method='pauli-frame', why='non-numeric angle difference', time=t)
+    return dict(verdict='PROVED_UP_TO_BOUND', method='pauli-frame+angle-bound', rotations=len(a[1]), time=t,
+                extra_bound=bound, global_phase=None)
