@@ -25,9 +25,10 @@ def test_plain_str_is_path_not_text(ref):
     # AUD4 finding 1 (a2_hijack): a file named like the wrong text, holding the good circuit
     with open(WRONG, 'w') as f:
         f.write(GOOD)
-    assert verify.prove(WRONG, ref, budget_sec=60)['status'] == 'PROVED'      # the FILE is proved, as documented
+    r = verify.prove(WRONG, ref, budget_sec=60)       # looks like text: refused, even though a file of that name exists
+    assert r['status'] == 'UNKNOWN' and 'QasmText' in r['detail']
     os.unlink(WRONG)
-    r = verify.prove(WRONG, ref, budget_sec=60)                               # no file: a missing path, never the text
+    r = verify.prove(WRONG, ref, budget_sec=60)                               # no file: never read as text
     assert r['status'] == 'UNKNOWN'
     assert verify.prove_text(WRONG, ref, budget_sec=60)['status'] == 'REFUTED'
     assert verify.prove(QasmText(WRONG), ref, budget_sec=60)['status'] == 'REFUTED'
@@ -41,7 +42,7 @@ def test_hijack_file_cannot_change_the_text_answer(ref):
 
 
 def test_qasmfile_str_is_path(tmp_path):
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ValueError):
         with QasmFile(GOOD):
             pass
     with QasmFile(QasmText(GOOD)) as p:
@@ -52,7 +53,7 @@ def test_check_dense_str_is_path(ref):
     from qoptct.verify import check_dense
     r = check_dense(QasmText(GOOD), ref)
     assert r['ok']
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ValueError):
         check_dense(GOOD, ref)
 
 

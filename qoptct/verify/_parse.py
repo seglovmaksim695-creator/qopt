@@ -446,7 +446,13 @@ class QasmFile:
 
     def __enter__(self):
         from ..qsource import read_source
-        self.text = read_source(self.src, 'circuit')
+        src = self.src
+        if type(src) is str and '\n' in src and src.lstrip().startswith('OPENQASM'):
+            # FIX4: a str is a path; a "path" that looks like OpenQASM text is a caller's mistake (text passed as str).
+            # Refused, not read as a file: even an existing file of that name must never be proved for that text.
+            raise ValueError('a str is a path, but this looks like OpenQASM text: pass qoptct.qsource.QasmText(text) '
+                             'or use verify.prove_text')
+        self.text = read_source(src, 'circuit')
         fd, self.tmp = tempfile.mkstemp(suffix='.qasm', prefix='qoptct_verify_')
         with os.fdopen(fd, 'w', encoding='utf8', newline='') as f:
             f.write(self.text)

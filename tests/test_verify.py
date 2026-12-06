@@ -10,9 +10,24 @@ import re
 
 import pytest
 
-from qoptct.verify import prove, quick_check, check_dense, check_sparse, check_big, check_qcec, qcec_available
+from qoptct.verify import check_qcec, qcec_available
 from qoptct.verify import main_prove
 from qoptct.verify._parse import parse_qc
+from qoptct.qsource import QasmText as _QT
+import qoptct.verify as _V
+
+
+def _txt(f):
+    """FIX4: a plain str is always a path; these tests pass OpenQASM text, so it is marked explicitly."""
+    def g(src, *a, **k):
+        if isinstance(src, str) and src.lstrip().startswith("OPENQASM"):
+            src = _QT(src)
+        return f(src, *a, **k)
+    return g
+
+
+prove, quick_check, check_dense, check_sparse, check_big = (
+    _txt(_V.prove), _txt(_V.quick_check), _txt(_V.check_dense), _txt(_V.check_sparse), _txt(_V.check_big))
 from qoptct.verify.pathsum import prove_exact
 from qoptct.verify import arith as VA, arith_gens as G
 

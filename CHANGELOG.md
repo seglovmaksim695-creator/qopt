@@ -51,7 +51,8 @@ H3 and H7 concern parts that are new in 0.9 (`rot fold`, the standard-reading ga
   `dyadic.prove_qasm`; `dyadic.parse_qasm` takes text only).  `qoptct.verify.prove` first kept accepting text as a plain
   string unless a file of that name existed; that left a hole (AUD4, finding 1: a file planted in the working directory with the
   name of the text was proved instead of the text), closed in 0.9: a plain `str` is ALWAYS a path in `verify.prove`,
-  `check_dense`, `check_sparse` and `check_big`; text only as `QasmText` or `verify.prove_text`.  The optimizer passes text to its
+  `check_dense`, `check_sparse` and `check_big`; text only as `QasmText` or `verify.prove_text`.  A plain `str` that looks like OpenQASM text (a line break, starts with
+  `OPENQASM`) is refused (UNKNOWN / ValueError), even if a file of that name exists.  The optimizer passes text to its
   child processes explicitly (`call_contrib` carries `QasmText` through JSON).
 * **One angle tolerance for the whole circuit** (audit AUD3, H7).  The gate compared every angle with 1e-9 rad separately, so the
   rounding of many gates could add up: 8000 copies of `p(((141543.4163764 + 0.3303083) - 141543.7466847 + 0.25)*pi)` were folded
