@@ -133,7 +133,21 @@ def _gate_conj(name, qs):
 
 
 def _split(th):
-    """theta (Ang) -> (k, rest): theta = k pi/4 + rest (mod pi), k in 0..3, pi coefficient of rest in [0, 1/4)"""
+    """theta (Ang) -> (k, rest): theta = k pi/4 + rest (mod pi), k in 0..3.  Exact for ANY choice of k (the identity
+    is formal); the choice only makes the form canonical:
+      no radian atom: the pi coefficient of rest is in [0, 1/4) (formal);
+      with a radian atom: k and the multiple of pi are chosen from the float value of the numeric part, so that rest is
+      numerically in [0, pi/4) -- two angles that are numerically equal but written with different atoms (a foreign
+      float snapped to another combination) then get the same Clifford part."""
+    if 'rad' in th.c:
+        import math
+        v = th.c['rad'] + th.pi_coef() * Fraction(math.pi)       # float-precision estimate (choice only)
+        v = float(v)
+        m = math.floor(v / math.pi)
+        k = int(math.floor((v - m * math.pi) / (math.pi / 4)))
+        k = min(max(k, 0), 3)
+        rest = th - Ang.pi(m + Fraction(k, 4))
+        return k, rest
     c = th.pi_coef() % 1
     k = int(c * 4)
     d = dict(th.c)
