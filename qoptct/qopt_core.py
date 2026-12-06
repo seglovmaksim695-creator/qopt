@@ -207,7 +207,7 @@ def is_proof(label):
 
 def _weaker(a, b):
     """The weaker of two verification labels (a result that went through two checks is only as strong as the weaker)."""
-    order = {"proved-exact": 3, "proved-zx": 2, "checked-numeric": 1, "input-returned": 0}
+    order = {"proved-exact": 4, "proved-eps": 3, "proved-zx": 2, "checked-numeric": 1, "input-returned": 0}
     return a if order.get(a, 1) <= order.get(b, 1) else b
 
 

@@ -463,18 +463,26 @@ class QoptRotPass(TransformationPass):
         oc.gates = name_gates(oc.gates)
         syms = {p.name: p for p in qc.parameters}
         new = to_qiskit_circ(oc, symbols=syms)
-        # PROOF of what is really returned: read the new Qiskit circuit back (exact angles, Parameters as atoms)
+        # PROOF in two steps.  (1) exact: the circuit written by the optimizer (exact angles) is PROVED equal to the old
+        # run for every value of every Parameter.  (2) bridge: the Qiskit circuit that is really returned is read back
+        # and compared with (1) primitive by primitive: identical (-> proved-exact) or every angle equal up to float
+        # rounding, absolute 1e-10 mod 2 pi, every parameter coefficient equal up to 1e-10 (-> proved-eps).
+        _, wprims = oc.prims()
         back = from_qiskit_circ(new, snap=True)
         _, prims2 = back.prims()
-        r = prove(n, prims2, prims, self.proof_sec)
-        if r["verdict"] == "PROVED":
-            label = "proved-exact"
-            gz = r.get("global_phase_zero") is True
+        r = prove(n, wprims, prims, self.proof_sec)
+        br = _bridge(wprims, prims2) if r["verdict"] == "PROVED" else (False, False, None)
+        if r["verdict"] == "PROVED" and br[0]:
+            label = "proved-exact" if br[1] else "proved-eps"
+            gz = r.get("global_phase_zero") is True and br[1]
+            stats["max_angle_dev"] = max(stats.get("max_angle_dev", 0.0), br[2])
         elif not self.require_proof and n <= PHASE_MAX_QUBITS and self._numeric_equal(sub, new):
             label, gz = "checked-numeric", False
         else:
             if r["verdict"] != "PROVED":
                 stats["unknown"] += 1
+            else:
+                stats["bridge_failed"] = stats.get("bridge_failed", 0) + 1
             return None
         stats["labels"].append(label)
         stats["replaced"] += 1
@@ -498,3 +506,40 @@ class QoptRotPass(TransformationPass):
             if abs(abs(ph) - 1) > 1e-8 or not np.allclose(B, ph * A, atol=1e-8):
                 return False
         return True
+
+
+def _bridge(p1, p2, tol=1e-10):
+    """-> (close, identical, max deviation).  Primitive lists of equal structure whose angles agree up to float rounding."""
+    import math
+    if len(p1) != len(p2):
+        return False, False, None
+    ident, dev = True, 0.0
+    for a, b in zip(p1, p2):
+        if a[0] != b[0]:
+            return False, False, None
+        if a[0] == "gph" or a[0] == "ph":
+            if a[0] == "ph" and tuple(a[1]) != tuple(b[1]):
+                return False, False, None
+            A, B = a[-1], b[-1]
+            if A == B:
+                continue
+            ident = False
+            keys = set(A.c) | set(B.c)
+            const = 0.0
+            for k in keys:
+                d = float(A.c.get(k, 0)) - float(B.c.get(k, 0))
+                if k == "pi":
+                    const += d * math.pi
+                elif k == "rad":
+                    const += d
+                else:
+                    if abs(d) > tol:
+                        return False, False, None
+            const = abs(const) % (2 * math.pi)
+            const = min(const, 2 * math.pi - const)
+            if const > tol:
+                return False, False, None
+            dev = max(dev, const)
+        elif a != b:
+            return False, False, None
+    return True, ident, dev

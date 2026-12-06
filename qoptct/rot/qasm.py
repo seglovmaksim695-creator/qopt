@@ -961,6 +961,10 @@ def ang_to_str(A, names=None, exact=False, wrec=None, version=2):
                     wrec['render_err'] = wrec.get('render_err', Fraction(0)) + abs(Fraction(fl[0]) - abs(c))
                     wrec['n_rendered'] = wrec.get('n_rendered', 0) + 1
             return num < 0, _sum_text(fl, '*' + base)
+        if base == 'pi' and den != 1 and mag > 100000:
+            # R4: `N*pi/D` has the intermediate value N*pi, which the standard-reading gate refuses above 2**20; the same
+            # value as (pi/D)*N is evaluated left to right with a small intermediate (read exactly by our reader as well)
+            return num < 0, 'pi/%d*%d' % (den, mag)
         t = base if mag == 1 else '%d*%s' % (mag, base)
         if den != 1:
             t += '/%d' % den
