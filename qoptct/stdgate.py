@@ -746,6 +746,9 @@ def from_dyadic(dc):
 
 
 _VERIFY_NAMES = {'cnot': 'cx', 'toffoli': 'ccx'}
+# gate names the path-sum prover of qoptct.verify reads (pathsum.PathSum.gate)
+_VERIFY_KNOWN = {'x', 'cx', 'cnot', 'ccx', 'toffoli', 'mcx', 'z', 's', 'sdg', 't', 'tdg', 'cz', 'ccz', 'mcz', 'swap',
+                 'h', 'y', 'id'}
 
 
 def from_verify(N, nb, ops):
@@ -755,6 +758,9 @@ def from_verify(N, nb, ops):
     P = Program(N)
 
     def prims(name, qs):
+        if name not in _VERIFY_KNOWN:
+            # the same words as the prover's own error, so `qoptct prove` still reports an input error (exit code 3)
+            raise Refused('unsupported gate: %s' % name)
         name = _VERIFY_NAMES.get(name, name)
         if name in _MC:
             k = len(qs) - 1
