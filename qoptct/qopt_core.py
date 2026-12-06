@@ -1574,7 +1574,8 @@ def _main():
     sp.add_parser("results", add_help=False, help="everything that is proved, over all registries "
                   "(`qoptct results --help`)")
     sp.add_parser("rot", add_help=False, help="arbitrary rotation angles: `qoptct rot fold IN.qasm -o OUT.qasm` merges "
-                  "rotations of an OpenQASM 2/3 circuit and proves the result (module qoptct.rot; `qoptct rot --help`)")
+                  "rotations of an OpenQASM 2/3 circuit and proves the result; `rot check A B --eps E` and "
+                  "`rot synth IN -o OUT --eps E` give PROVED-WITHIN-EPS (module qoptct.rot; `qoptct rot --help`)")
     sp.add_parser("version")
     if sys.argv[1:2] == ["rot"]:
         from .rot.cli import main as rot_main
