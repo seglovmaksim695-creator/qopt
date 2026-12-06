@@ -604,6 +604,31 @@ registries and `qoptct results` state: Qiskit `comparator-gate` (n = 16, no cana
 Qiskit `modular-adder-gate` (canaries at n = 32; some mutants at n = 256 exceed the memory limit of the prover).  Overview, assumptions and
 reproduction commands: [`docs/FOREIGN.md`](docs/FOREIGN.md); details in `docs/QISKIT.md`, `PROJECTQ.md`, `DYADIC.md`, `AUTO.md`, `LOOP.md`.
 
+### PROVED-WITHIN-EPS: `rot check` and `rot synth` (0.10, in development)
+
+```
+qoptct rot check IN.qasm OUT.qasm --eps 1e-14     # float output of another compiler (e.g. Qiskit O3) against its input
+qoptct rot synth IN.qasm -o OUT.qasm --eps 1e-6  # every arbitrary rotation -> Clifford+T, total error <= eps
+```
+
+`PROVED-WITHIN-EPS eps` means: an **exact twin** of the circuit in the file (the same gates; every float angle replaced by an
+exact form such as `theta + pi/2`, every Clifford+T word replaced by the exact rotation it approximates) is PROVED equal to the
+reference by the exact provers above, **and** a rigorous upper bound of the distance between the circuit and its twin is at most
+eps.  The distance is the operator norm minimised over one global phase (the diamond distance is at most twice that).  The bound is
+a sum over gates (triangle inequality): for a float angle 2|sin(d/4)| <= |d|/2, for a word the exact value sqrt(2 - |tr(P^dag W)|)
+of the word's matrix, which is computed exactly in Z[1/sqrt2, i] with integers.  All bound arithmetic is rational: pi, sqrt 2,
+cos and sin are enclosed in intervals with outward rounding; no floating point.  A float literal means the IEEE double it
+denotes; the reference is read in the usual way (floats within 32 ulp of pi*p/2^k as that angle) and the cost of that reading is
+added to the bound.  The standard-reader check applies to both files as for PROVED.
+
+What it does **not** mean: not "exactly equal" (that is PROVED; a bound of 0 gives PROVED); not a statement about the global
+phase; not about noise or hardware.  The floats that choose the twin (`rot check`: each float of OUT is matched to the nearest
+`k pi/4`, `+-a + k pi/4` or `+-a +-b + k pi/4` with angles a, b of IN within 64 ulp) and the words from gridsynth are not trusted:
+a wrong choice gives NOT PROVED, never a wrong status.  `rot synth` splits eps equally over the N rotations it synthesises
+(Ross-Selinger gridsynth from Qiskit), checks every word against the exact angle, writes the certificate (segment -> angle) to the
+report and checks the written file independently; if anything fails, the input is written back (exit code 2).
+Circuits with parameters are refused by `rot synth` (bind them first).
+
 ## Hardware check (IBM Quantum)
 
 On `ibm_marrakesh`, the unitary `qopt` circuits returned the correct answer more often than the input circuits on all

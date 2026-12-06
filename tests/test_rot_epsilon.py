@@ -320,3 +320,30 @@ def test_cli_check_and_synth(tmp_path):
     assert 'rz' not in o.read_text()
     assert main(['synth', str(i), '-o', str(o), '--eps', '1e-40']) == 2       # gridsynth cannot reach it
     assert o.read_text() == SRC
+
+
+def test_check_periodic_angles_cost_nothing_extra():
+    """a float near 2 pi - pi/128 in the reference is read as an angle reduced mod 4 pi: the bound subtracts the
+    multiple of 2 pi exactly (exp(i d) is periodic) instead of paying 2 pi"""
+    x = 2 * math.pi - math.pi / 128
+    ref = HDR % 2 + 'h q[0];\nrz(%r) q[0];\ncx q[0],q[1];\nrz(0.25) q[1];\n' % x
+    real = HDR % 2 + 'h q[0];\nrz(-pi/128) q[0];\ncx q[0],q[1];\nrz(0.25) q[1];\n'
+    r = E.check_texts(ref, real, '1e-14', 30)
+    assert r['status'] == E.STATUS_EPS, r
+    assert Fraction(r['bound']['total']) < Fraction('1e-15')
+
+
+def test_check_rewritten_skeleton_proved_by_pauli_frame():
+    """Qiskit-O3-like rewrite of a run: sdg h sdg rz(a) sdg h sdg  ->  h rz(a + float shift) h  (another H skeleton,
+    symbolic radian angle): the twin is proved by the Pauli-frame normal form"""
+    from qiskit import qasm2, transpile
+    a = 0.9272952180016122
+    ref = HDR % 2 + ('h q[1];\ncx q[1],q[0];\nsdg q[0];\nh q[0];\nsdg q[0];\nrz(%r) q[0];\nsdg q[0];\nh q[0];\n'
+                     'sdg q[0];\ncx q[0],q[1];\nrz(%r) q[1];\n' % (a, -a / 3))
+    qc = qasm2.loads(ref, custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS)
+    o3 = transpile(qc, basis_gates=['cx', 'h', 'x', 'z', 's', 'sdg', 't', 'tdg', 'rz'], optimization_level=3,
+                   seed_transpiler=0)
+    real = qasm2.dumps(o3)
+    r = E.check_texts(ref, real, '1e-14', 30)
+    assert dist(dense(real), dense(ref)) < 1e-12
+    assert r['status'] in ('PROVED', E.STATUS_EPS), r.get('why')

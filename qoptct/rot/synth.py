@@ -18,7 +18,7 @@ The certificate is not trusted: a wrong certificate makes the proof or the bound
 from fractions import Fraction
 
 from .angle import Ang
-from .epsilon import STATUS_EPS, TwinMismatch, bound_pairs, decide, strip_gph, to_fraction
+from .epsilon import STATUS_EPS, TwinMismatch, bound_pairs, decide, prove_twin, strip_gph, to_fraction
 from .rigorous import NotNumeric, fmt_up
 from .zomega import WORD_GATES, BadWord, word_distance_upper
 
@@ -70,7 +70,6 @@ def verify_synth(in_text, out_text, cert, eps, budget=60.0):
     import time
     from .qasm import Circ, loads
     from .stdcheck import check_text
-    from .sympath import prove
     t0 = time.time()
     eps = to_fraction(eps)
     rep = dict(eps=str(eps), up_to_global_phase=True, norm='operator norm, minimised over a global phase')
@@ -119,7 +118,7 @@ def verify_synth(in_text, out_text, cert, eps, budget=60.0):
         return fail('no bound for the reading of the input: %s' % ex)
     total += b_in
     _, p_tw = tw.prims()
-    r = prove(n, p_tw, p_in_s, budget)
+    r = prove_twin(n, p_tw, p_in_s, budget)
     rep['proof'] = {k: v for k, v in r.items() if k != 'tried'}
     if r.get('tried'):
         rep['proof']['tried'] = [list(map(str, t)) for t in r['tried']]

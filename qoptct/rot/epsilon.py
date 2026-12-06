@@ -56,7 +56,9 @@ def bound_pairs(real_prims, twin_prims, phase='global'):
             if not d.c:
                 continue
             try:
-                m = ang_abs_upper(d)
+                # exp(i d) is 2 pi periodic: subtract 2 pi k (k from a float estimate; any integer k is exact)
+                k = round(_numeric_part(d).value() / (2 * math.pi)) if set(d.c) <= {'pi', 'rad'} else 0
+                m = ang_abs_upper(d - Ang.pi(2 * k))
             except NotNumeric as e:
                 raise TwinMismatch('primitive %d: %s' % (i, e)) from None
             if p[0] == 'ph':
@@ -169,6 +171,23 @@ def snap_twin(real, ref, ulps=64):
     return twin, rec
 
 
+def prove_twin(n, twin_prims, ref_prims, budget=60.0):
+    """Exact proof (up to a global phase, for every value of every symbol) of TWIN == REF: the existing pipeline
+    qoptct.rot.sympath.prove, then the Pauli-frame normal form (qoptct.rot.pauliframe; for rewritten H / CX
+    skeletons, e.g. Qiskit O3).  -> dict(verdict, method, ...)"""
+    from .pauliframe import prove_frame
+    from .sympath import prove
+    r = prove(n, twin_prims, ref_prims, budget)
+    if r['verdict'] == 'PROVED':
+        return r
+    f = prove_frame(n, twin_prims, ref_prims)
+    if f['verdict'] == 'PROVED':
+        return f
+    f['tried'] = list(r.get('tried') or []) + [('pauli-frame', f.get('why'))]
+    f['verdict'] = r['verdict'] if r['verdict'] != 'PROVED' else 'UNKNOWN'
+    return f
+
+
 def strip_gph(prims):
     return [p for p in prims if p[0] != 'gph']
 
@@ -200,7 +219,6 @@ def check_texts(ref_text, real_text, eps, budget=60.0, ulps=64):
     import time
     from .qasm import loads
     from .stdcheck import check_text
-    from .sympath import prove
     t0 = time.time()
     eps = to_fraction(eps)
     rep = dict(eps=str(eps), up_to_global_phase=True, norm='operator norm, minimised over a global phase')
@@ -231,7 +249,7 @@ def check_texts(ref_text, real_text, eps, budget=60.0, ulps=64):
     except TwinMismatch as e:
         rep.update(status='NOT_PROVED', why='no bound: %s' % e, time=round(time.time() - t0, 3))
         return rep
-    r = prove(n, p_twin, p_ref_s, budget)
+    r = prove_twin(n, p_twin, p_ref_s, budget)
     total = b_ref + b_out
     rep['proof'] = {k: v for k, v in r.items() if k != 'tried'}
     if r.get('tried'):
