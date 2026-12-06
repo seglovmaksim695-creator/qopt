@@ -211,3 +211,20 @@ def test_plugin_deterministic():
     o1 = PassManager([QoptRotPass()]).run(qc)
     o2 = PassManager([QoptRotPass()]).run(qc)
     assert o1 == o2
+
+
+# ------------------------------------------------------------------ native CX cost of the expansions (R4)
+@pytest.mark.parametrize('name,nq,cx', [('cz', 2, 1), ('ccx', 3, 6), ('ccz', 3, 6), ('cswap', 3, 8)])
+def test_expansion_keeps_native_cx_cost_and_unitary(name, nq, cx):
+    from qoptct.rot.circuit import expand, to_qiskit
+    qc = QuantumCircuit(nq)
+    getattr(qc, name)(*range(nq))
+    prims = expand(name, tuple(range(nq)), [])
+    assert sum(p[0] == 'cx' for p in prims) + 2 * sum(len(p[1]) - 1 for p in prims if p[0] == 'ph') == cx
+    assert equal_up_to_phase(qc, to_qiskit(nq, prims))
+
+
+def test_optimize_never_adds_cx_on_cz_and_toffoli_circuits(tmp_path):
+    t = H2 + 'cz q[0],q[1];\nccx q[0],q[1],q[2];\nrz(0.3) q[2];\ncz q[1],q[2];\n'
+    code, out, rep = run_cli(tmp_path, t)
+    assert code == 0 and rep['after']['cx_total'] <= 1 + 6 + 1
