@@ -945,6 +945,12 @@ def ang_to_str(A, names=None, exact=False, wrec=None, version=2):
     def coef_text(c, base):
         num, den = c.numerator, c.denominator
         mag = abs(num)
+        if max(mag, den) > (1 << 20):
+            # FIX2: literals above 2**20 are refused by the standard-reading gate (qoptct.stdgate); a coefficient that
+            # is an exact sum of at most 4 floats (e.g. n/2^k) is written as `f*base` terms with small literals
+            fl = _float_terms(abs(c))
+            if fl is not None and all(abs(f) <= (1 << 20) for f in fl):
+                return num < 0, _sum_text(fl, '*' + base)
         if max(mag, den) > INT_LIMIT:
             # integer literals above 2**53 are rounded by every standard reader: write the coefficient as an exact
             # sum of floats (float * base terms) or, if that is impossible, as the nearest float (inexact, recorded)

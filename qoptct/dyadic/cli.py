@@ -59,6 +59,9 @@ def main(argv=None):
             r = prove_qasm(a.circuit, a.reference, phase=phase, budget_sec=a.budget)
         else:
             c = parse_qasm(open(a.circuit, encoding='utf8').read() if '\n' not in a.circuit else a.circuit)
+            from .circuit import exact_phase_problem
+            if phase == 'exact' and exact_phase_problem(c):
+                raise Unsupported('--exact-phase: %s' % exact_phase_problem(c))
             wires = [int(x) for x in a.wires.split(',')] if a.wires else list(range(c.n))
             r = prove_spec(c, QFTSpec(wires, swaps=not a.no_swaps, inverse=a.inverse), phase=phase, budget_sec=a.budget)
     except (NotDyadic, Unsupported) as e:           # an angle that is not pi*p/2^k, a gate that is not supported

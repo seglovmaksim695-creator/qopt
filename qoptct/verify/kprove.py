@@ -1158,6 +1158,18 @@ def kprove(qasm, qc=None, clean=False, budget_sec=600, engine='auto', pre=None, 
     t0 = time.time()
     tried = []
     res = None
+    if kw.pop('std_gate', True):
+        # FIX2: PROVED only for the circuit a standard reader sees in this text (qoptct.stdgate)
+        from ..stdgate import check, from_verify
+        try:
+            N_, nb_, ops_ = parse_qasm_text(txt)
+            sg = check(txt, lambda: from_verify(N_, nb_, ops_), angle_free_fallback=True)
+        except ValueError as e:
+            sg = dict(agree=False, why='cannot parse: %s' % e)
+        if not sg['agree']:
+            why = 'our reading is not confirmed by a standard reader: %s' % sg['why']
+            return dict(status='UNKNOWN', method='standard-reader', detail=why, tried=['standard reader: ' + why],
+                        total_time=round(time.time() - t0, 2), counts=cnt, mem=dict(max_mb=mem.max_mb))
     if engine == 'exact2' or (engine == 'auto' and isinstance(qc, str) and pre is None and is_bilinear_ref(qc)):
         from .exact2 import prove_degree2
         r0 = prove_degree2(qasm, qc, clean=clean)

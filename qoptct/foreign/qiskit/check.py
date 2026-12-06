@@ -156,7 +156,10 @@ def _prove_symbolic(tr, spec, clean, budget_sec, max_mb):
         with open(path, 'w') as f:
             f.write(tr.qasm())
         return kprove(path, spec=full_spec, n=tr.nq, clean_wires=clean_wires, order=_order(tr, inputs, spec.msb_first),
-                      budget_sec=budget_sec, max_mb=max_mb, sample=False, confirm=True)
+                      budget_sec=budget_sec, max_mb=max_mb, sample=False, confirm=True,
+                      # FIX2: this text is our own translation of a Qiskit OBJECT (mcx etc., not standard OpenQASM);
+                      # there is no user text to compare with a standard reader (the standard reading is the object)
+                      std_gate=False)
 
 
 def _finish(out, t0):
@@ -270,7 +273,7 @@ def _check_reference(out, tr, reference, clean, ref_clean, budget_sec, max_mb, m
         order = _order(tr, inputs)
         order += [w for w in range(nq) if w not in clean_wires and w not in set(order)]
         r = kprove(path, spec=lambda S: {}, n=nq, clean_wires=clean_wires, order=order, budget_sec=budget_sec,
-                   max_mb=max_mb, sample=False, confirm=True)
+                   max_mb=max_mb, sample=False, confirm=True, std_gate=False)   # FIX2: our own miter text (D9)
     st = r.get('status')
     out.update(method='kprove-miter', detail=str(r.get('detail', ''))[:400])
     if st in ('PROVED', 'REFUTED'):

@@ -2313,6 +2313,17 @@ def aprove(qasm, spec, budget_sec=600.0):
     except (ParseError, OSError) as ex:
         return dict(status='ERROR', method='algebra', detail='algebra engine does not apply: %s' % ex,
                     time=round(time.time() - t0, 2))
+    # FIX2: PROVED only for the circuit a standard reader sees in this text (qoptct.stdgate).  Our reading is the op
+    # list of parse_strict, written back by ops_to_qasm and read by qoptct.verify._parse (all angle-free).
+    from ..stdgate import check, from_verify
+    from ._parse import parse_qasm_text
+
+    def ours():
+        return from_verify(*parse_qasm_text(ops_to_qasm(N, ops)))
+    sg = check(text, ours, angle_free_fallback=True)
+    if not sg['agree']:
+        return dict(status='UNKNOWN', method='standard-reader', time=round(time.time() - t0, 2),
+                    detail='our reading is not confirmed by a standard reader: %s' % sg['why'])
     del text
     out = {}
 
