@@ -207,8 +207,8 @@ def frame_prover(n, out_prims, ref_prims, budget=60.0):
 
 def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0):
     """R7 ladder: Pauli-rotation resynthesis (qoptct.rot.paulisynth, new H / CX skeleton) PROVED by the exact
-    Pauli-frame normal form; it is kept only if it has strictly fewer CX than the result of `rot optimize` (which is
-    PROVED by its own ladder) -- otherwise the `rot optimize` result, else nothing.  Report 'stage':
+    Pauli-frame normal form; it is kept only if (CX, rotations) is lexicographically smaller than for the result of
+    `rot optimize` (which is PROVED by its own ladder) -- otherwise the `rot optimize` result, else nothing.  Report 'stage':
     pauli | optimize-full | optimize-fold-only | none; 'candidates' gives the CX of each proved candidate."""
     from .fold import fold as _fold
     from .opt import cancel as _cancel
@@ -218,12 +218,26 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
         return _fold(n, _cancel(_fold(n, p)))
 
     def xf(n, prims):
-        # two starts: the input itself and the `rot optimize` result (its CX pass may already have merged CX blocks)
+        # starts: the input itself and the `rot optimize` result (its CX pass may already have merged CX blocks);
+        # a third start when the normal form merges rotations (equal Paulis across commuting ones): the whole circuit
+        # re-synthesised from the merged list, so that the merges are not lost between windows
+        from .paulisynth import SynthFailed, best_resynth, network
+
+        def key(p):
+            c = counts(p)
+            return (cx_cost(p), c['arbitrary'] + c['t_like'])
+        starts = [prims, optimize_prims(n, prims)]
+        nin = sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
+        try:
+            if len(network(n, prims)[1]) < nin:
+                starts.append(best_resynth(n, prims, post=light)[0])
+        except SynthFailed:
+            pass
         best = None
-        for start in (prims, optimize_prims(n, prims)):
-            cur = pauli_optimize_rounds(n, start, budget=pauli_budget / 2, post=light, final=light)
+        for start in starts:
+            cur = pauli_optimize_rounds(n, start, budget=pauli_budget / len(starts), post=light, final=light)
             cur = optimize_prims(n, cur)
-            if best is None or cx_cost(cur) < cx_cost(best):
+            if best is None or key(cur) < key(best):
                 best = cur
         return best
     o_text, o_rep = optimize_text(text, version_out, budget, exact)
@@ -236,7 +250,9 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
         p_text, p_rep = None, dict(status='NOT_PROVED', why='pauli resynthesis failed: %r' % e)
     if p_text is not None:
         cands['pauli'] = p_rep['after']['cx_total']
-    if p_text is not None and p_rep['after']['cx_total'] < min(cands.get(k, 10 ** 9) for k in cands if k != 'pauli'):
+    def rkey(r):
+        return (r['after']['cx_total'], r['after']['arbitrary'] + r['after']['t_like'])
+    if p_text is not None and (o_text is None or rkey(p_rep) < rkey(o_rep)):
         p_rep['stage'] = 'pauli'
         p_rep['candidates'] = cands
         return p_text, p_rep
