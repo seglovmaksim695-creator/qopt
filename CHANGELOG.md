@@ -2,6 +2,19 @@
 
 Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.8.0; 0.5.0 to 0.7.0 were not released separately.
 
+## 0.11.0.dev0 — unreleased
+
+### Added
+* **Hardware mode (`qoptct hw`): formal check of the result.** `qoptct.hw.formal.verify_formal`: QCEC equivalence with the qubit layout and
+  the output permutation (ancillas start and end in |0>) up to 12 used qubits; ECR/CZ/SX/RZ are rewritten exactly to {u, cx, swap} first
+  (QCEC does not know ECR). Label `HwResult.verification`: `proved-qcec` | `checked-numeric` | `unverified`. QCEC's `not_equivalent` is
+  cross-checked numerically (a false answer was seen on a 4000-gate random circuit) and is then never called a proof.
+* **Fast mode is the default** (`mode="fast"`): reproducible work budget (3 Qiskit seeds, router 4 model seconds per variant, logical step in
+  its fast mode), `--deep` for the old wall-clock budgets; `HwResult.reproducible`.
+* `--require-proof`, `--allow-unverified`, `--formal-qubits`; an unverified result is no longer written (exit 3) unless `--allow-unverified` (exit 2).
+* Qiskit result moved to the best region (`qiskit+reloc` candidate) and exact-fidelity re-ranking in `relocate` (from the hw1 prototype).
+* README: what "better" means in hardware mode (model, not hardware), comparison with the same region polish for the competitors.
+
 ## 0.9.0.dev0 — unreleased
 
 ### Added

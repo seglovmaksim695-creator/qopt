@@ -96,10 +96,25 @@ def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.
         if verdict in ("equivalent", "equivalent_up_to_global_phase"):
             return True, PROVED
         if verdict == "not_equivalent":
+            # QCEC's floating-point decision diagrams can report a FALSE "not_equivalent" on long dense circuits with
+            # arbitrary angles (seen in HW2 on randomcircuit_10: 4000 gates, answer depended on the qubit order).
+            # So a refutation is final only when the numerical check agrees; if it says "equal" the circuit is NOT
+            # called proved (the formal answer and the numerical one disagree) and gets the numeric label.
+            if not numeric_fallback:
+                return False, "refuted"
+            try:
+                rn = verify_compiled(logical, comp, init_map, final_map, max_qubits=max_numeric_qubits)
+            except RuntimeError:
+                rn = None
+            if rn is True:
+                return True, "checked-numeric"
             return False, "refuted"
     if not numeric_fallback:
         return None, "unverified"
-    r = verify_compiled(logical, comp, init_map, final_map, max_qubits=max_numeric_qubits)
+    try:
+        r = verify_compiled(logical, comp, init_map, final_map, max_qubits=max_numeric_qubits)
+    except RuntimeError:  # e.g. more than 20 used qubits without qiskit-aer: cannot be checked, never "verified"
+        r = None
     if r is True:
         return True, "checked-numeric"
     if r is False:

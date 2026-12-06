@@ -47,6 +47,28 @@ def test_formal_refutes_mutation_and_wrong_maps():
     assert F.verify_formal(qc, tc, init[:2], fin)[0] is False
 
 
+def test_qcec_false_refutation_is_cross_checked(monkeypatch):
+    """QCEC said not_equivalent on a valid circuit in HW2 (floating-point DD): the numerical check decides, and the result is no proof."""
+    qc = _ghz_ish()
+    tc, init, fin = _routed(qc, ["cx", "rz", "sx", "x"], 4)
+    monkeypatch.setattr(F, "qcec_equivalence", lambda *a, **k: "not_equivalent")
+    assert F.verify_formal(qc, tc, init, fin) == (True, "checked-numeric")
+    bad = tc.copy()
+    bad.x(fin[0])
+    assert F.verify_formal(qc, bad, init, fin) == (False, "refuted")
+    assert F.verify_formal(qc, tc, init, fin, numeric_fallback=False) == (False, "refuted")
+
+
+def test_numeric_fallback_without_simulator_is_unverified_not_an_error(monkeypatch):
+    qc = _ghz_ish()
+    tc, init, fin = _routed(qc, ["cx", "rz", "sx", "x"], 4)
+
+    def boom(*a, **k):
+        raise RuntimeError("install qiskit-aer to verify circuits on more than 20 used qubits")
+    monkeypatch.setattr(F, "verify_compiled", boom)
+    assert F.verify_formal(qc, tc, init, fin, max_qubits=2) == (None, "unverified")
+
+
 def test_formal_ancilla_must_return_to_zero_but_may_be_a_control():
     qc = QuantumCircuit(2)
     qc.h(0); qc.cx(0, 1)
