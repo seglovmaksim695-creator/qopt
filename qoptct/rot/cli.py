@@ -19,6 +19,7 @@ import time
 from .angle import Ang
 from .circuit import Unsupported
 from .fold import fold
+from .opt import name_gates, optimize_prims
 from .qasm import QasmError, dumps, loads, prims_to_circ
 from .stdcheck import check_text
 from .sympath import prove
@@ -47,8 +48,9 @@ def counts(prims):
     return c
 
 
-def fold_text(text, version_out=None, budget=60.0, exact=False):
-    """-> (out_text or None, report dict).  out_text is None when the proof failed."""
+def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, named=False):
+    """-> (out_text or None, report dict).  out_text is None when the proof failed.  xform(n, prims) -> prims is the
+    transformation (default: phase folding); named=True writes z/s/sdg/t/tdg for multiples of pi/4."""
     t0 = time.time()
     rep = {}
     c = loads(text, terminal_measure='keep')
@@ -59,7 +61,7 @@ def fold_text(text, version_out=None, budget=60.0, exact=False):
     std_in = check_text(text, c)
     rep['standard_reader'] = dict(input=std_in)
     n, prims = c.prims()
-    out = fold(n, prims)
+    out = (xform or fold)(n, prims)
     rep['before'] = counts(prims)
     rep['after'] = counts(out)
     pg = 'p' if ver == 3 else 'u1'
@@ -71,6 +73,8 @@ def fold_text(text, version_out=None, budget=60.0, exact=False):
         return None, rep
     for ex in ((exact,) if exact else (False, True)):
         oc = prims_to_circ(n, out, pg, c.params, None, c.measures, c.ncl)
+        if named:
+            oc.gates = name_gates(oc.gates)
         wrec = {}
         out_text = dumps(oc, ver, exact=ex, wrec=wrec, allow_free_params=True)
         c2 = loads(out_text, snap=False, terminal_measure='keep')
@@ -100,11 +104,11 @@ def fold_text(text, version_out=None, budget=60.0, exact=False):
                            and ver == 3 and ver_in == 3 and not c.rec.get('n_phase_convention')
                            and not c2.rec.get('n_phase_convention'))
             rep['up_to_global_phase'] = not exact_phase
-            rep.update(status='PROVED', **last)
+            rep.update(status='PROVED', verification='proved-exact', **last)
             rep['gates_out'] = len(oc.gates)
             rep['time'] = round(time.time() - t0, 3)
             return out_text, rep
-    rep.update(status='NOT_PROVED', **last)
+    rep.update(status='NOT_PROVED', verification='input-returned', **last)
     rep['time'] = round(time.time() - t0, 3)
     return None, rep
 
@@ -172,6 +176,26 @@ def _main_synth(a):
         print('NOT PROVED: %s; the input was written to %s unchanged' % (rep.get('why'), a.output))
     return code
 
+def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True):
+    """Optimizer with a ladder: full result (fold + cancel + CX pass), else fold only; each is PROVED against the input
+    or dropped.  -> (out_text or None, report).  Report 'stage': full | fold-only | none."""
+    def full(n, prims):
+        return optimize_prims(n, prims, cx=cx)
+    stages = [('full', full, True), ('fold-only', fold, True)] if cx else [('full', full, True), ('fold-only', fold, True)]
+    tried = []
+    for name, xf, named in stages:
+        out_text, rep = fold_text(text, version_out, budget, exact, xform=xf, named=named)
+        tried.append((name, rep.get('status'), rep.get('why')))
+        if out_text is not None:
+            rep['stage'] = name
+            rep['stages_tried'] = tried
+            return out_text, rep
+        if rep.get('status') == 'NOT_PROVED' and 'standard reader' in str(rep.get('why', '')) and 'INPUT' in str(rep.get('why', '')):
+            break
+    rep['stage'] = 'none'
+    rep['stages_tried'] = tried
+    return None, rep
+
 
 def main(argv):
     p = argparse.ArgumentParser(prog='qoptct rot', description=__doc__,
@@ -211,6 +235,16 @@ def main(argv):
     s.add_argument('--qasm', type=int, choices=[2, 3], help='output version (default: the version of the input)')
     s.add_argument('--budget', type=float, default=60.0, help='seconds for the proof of the twin (default 60)')
     s.add_argument('--report', help='write a JSON report (with the certificate) here')
+
+    o = sp.add_parser('optimize', help='fold + Clifford cleanup + inverse cancellation + CX pass; every output proved',
+                      description=optimize_text.__doc__)
+    o.add_argument('input', help='OpenQASM 2 or 3 file')
+    o.add_argument('-o', '--output', required=True, help='output file')
+    o.add_argument('--report', help='write a JSON report here')
+    o.add_argument('--qasm', type=int, choices=[2, 3], help='output version (default: the version of the input)')
+    o.add_argument('--budget', type=float, default=60.0, help='seconds for each proof (default 60)')
+    o.add_argument('--exact-angles', action='store_true', help='see rot fold')
+    o.add_argument('--no-cx', action='store_true', help='skip the CX pass')
     try:
         a = p.parse_args(argv)
     except SystemExit as e:
@@ -226,7 +260,10 @@ def main(argv):
         print('error: cannot read %s: %s' % (a.input, e), file=sys.stderr)
         return EXIT_INPUT
     try:
-        out_text, rep = fold_text(text, a.qasm, a.budget, a.exact_angles)
+        if a.cmd == 'optimize':
+            out_text, rep = optimize_text(text, a.qasm, a.budget, a.exact_angles, cx=not a.no_cx)
+        else:
+            out_text, rep = fold_text(text, a.qasm, a.budget, a.exact_angles)
     except (Unsupported, QasmError) as e:
         print('error: %s: %s' % (type(e).__name__, e), file=sys.stderr)
         return EXIT_INPUT

@@ -53,7 +53,13 @@ def fold(n, prims):
             if m in anchors:
                 anchors[m][3] = anchors[m][3] + A
             else:
-                anchors[m] = [len(out), p[1], c, A]
+                wires, wc = p[1], c
+                if len(wires) > 1:      # R4: a wire that already holds the parity takes the phase: no CX ladder
+                    for q in range(n):
+                        if val[q][0] == m:
+                            wires, wc = (q,), val[q][1]
+                            break
+                anchors[m] = [len(out), wires, wc, A]
                 out.append(None)        # placeholder
         else:
             raise ValueError(t)

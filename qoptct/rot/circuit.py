@@ -99,12 +99,14 @@ def expand(name, qs, angs):
         return (expand('ry', (b,), [angs[0].scale(h2)]) + [('cx', a, b)] + expand('ry', (b,), [-angs[0].scale(h2)])
                 + [('cx', a, b)])
     if name in ('ccz', 'ccx', 'toffoli'):
-        c = qs[2]
-        q4, q8 = Fraction(1, 4), Fraction(-1, 4)
-        z = [('ph', (qs[0],), PI(q4)), ('ph', (qs[1],), PI(q4)), ('ph', (c,), PI(q4)),
-             ('ph', (qs[0], qs[1]), PI(q8)), ('ph', (qs[0], c), PI(q8)), ('ph', (qs[1], c), PI(q8)),
-             ('ph', (qs[0], qs[1], c), PI(q4))]
-        return z if name == 'ccz' else [('h', c)] + z + [('h', c)]
+        # R4: the standard 6-CX form (Qiskit's definition of ccx without its two H on the target): the phase-ladder form
+        # of the same operator costs 10 CX.  M below is exactly CCZ, ccx = H(c) M H(c).
+        a_, b_, c = qs
+        t_, td_ = PI(Fraction(1, 4)), PI(Fraction(-1, 4))
+        m = [('cx', b_, c), ('ph', (c,), td_), ('cx', a_, c), ('ph', (c,), t_), ('cx', b_, c), ('ph', (c,), td_),
+             ('cx', a_, c), ('ph', (b_,), t_), ('ph', (c,), t_), ('cx', a_, b_), ('ph', (a_,), t_), ('ph', (b_,), td_),
+             ('cx', a_, b_)]
+        return m if name == 'ccz' else [('h', c)] + m + [('h', c)]
     if name in ('cswap', 'fredkin'):
         return [('cx', qs[2], qs[1])] + expand('ccx', qs, []) + [('cx', qs[2], qs[1])]
     if name == 'rxx':
@@ -128,8 +130,7 @@ def expand(name, qs, angs):
         out += expand('u', (b,), [th.scale(h2), f, Ang()])
         return out
     if name == 'cz':
-        ph((a,), PI(Fraction(1, 2))); ph((b,), PI(Fraction(1, 2))); ph((a, b), PI(Fraction(-1, 2)))
-        return out
+        return [('h', b), ('cx', a, b), ('h', b)]          # R4: 1 CX (the phase-ladder form costs 2)
     if name in ('cp', 'cu1', 'cphase'):
         h = angs[0].scale(Fraction(1, 2))
         ph((a,), h); ph((b,), h); ph((a, b), -h)
