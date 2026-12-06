@@ -621,6 +621,13 @@ cos and sin are enclosed in intervals with outward rounding; no floating point. 
 denotes; the reference is read in the usual way (floats within 32 ulp of pi*p/2^k as that angle) and the cost of that reading is
 added to the bound.  The standard-reader check applies to both files as for PROVED.
 
+For `rot check` there is a second way to the same status: the Pauli-frame normal form (`qoptct.rot.pauliframe`; every circuit
+is written exactly as a Clifford times a product of Pauli rotations) proves that both circuits have the same Clifford and the
+same Pauli rotations in the same order, and the differences of the rotation angles are bounded rigorously and added to the bound.
+This handles foreign outputs whose H / CX skeleton was rewritten (Qiskit O3 on amplitude estimation).  `rot synth` uses only
+exact twins.  Measured on the 21 numeric MQT Bench circuits of R1 (5 and 8 qubits): Qiskit O3 outputs 13 PROVED, 8
+PROVED-WITHIN-EPS at eps = 1e-14; `rot synth` 21/21 at eps = 1e-6 and 1e-10.
+
 What it does **not** mean: not "exactly equal" (that is PROVED; a bound of 0 gives PROVED); not a statement about the global
 phase; not about noise or hardware.  The floats that choose the twin (`rot check`: each float of OUT is matched to the nearest
 `k pi/4`, `+-a + k pi/4` or `+-a +-b + k pi/4` with angles a, b of IN within 64 ulp) and the words from gridsynth are not trusted:
