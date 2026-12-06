@@ -257,7 +257,7 @@ def test_prover_from_script_without_main_guard(tmp_path):
     """qoptct.verify.prove starts its own worker process; a plain script without a __main__ guard must work."""
     script = tmp_path / "plain.py"
     script.write_text("import qoptct.verify as V\n"
-                      f"print(V.prove(open({str(GOOD)!r}).read(), {str(BENCH / 'tof_3.qc')!r}, False, 60)['status'])\n")
+                      f"print(V.prove({str(GOOD)!r}, {str(BENCH / 'tof_3.qc')!r}, False, 60)['status'])\n")
     r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=300, cwd=tmp_path)
     assert r.returncode == 0 and r.stdout.strip().splitlines()[-1] == "PROVED", r.stdout + r.stderr
 
