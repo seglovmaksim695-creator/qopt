@@ -6,7 +6,8 @@ Pipeline (synth_text):
      is part of the error budget), refuse parameters;
   2. phase folding (qoptct.rot.fold; optional), then every phase that is not a multiple of pi/4 is replaced by a
      Clifford+T word on its wire (multi-wire phases keep their CX ladder), multiples of pi/4 by exact s/t/z gates;
-  3. words come from Ross-Selinger gridsynth (Qiskit `gridsynth_rz`) with the per-rotation budget
+  3. words come from Ross-Selinger gridsynth (Qiskit `gridsynth_rz`; asked for e, then e/4, e/16, e/64 until OUR
+     rigorous bound of the word is <= e) with the per-rotation budget
      e = (eps - reading cost) / N  (N rotations; sum of the N bounds <= eps.  The equal split is also the best one
      for the T count: T(e_i) ~ 3 log2(1/e_i) is convex, so with sum e_i fixed the sum of T is smallest at equal
      e_i (Jensen); the rigorous total is checked anyway);
@@ -45,7 +46,7 @@ def synth_word(A, e, tries=4):
     import math
     from qiskit.synthesis import gridsynth_rz
     x = math.remainder(A.value(), 2 * math.pi)       # only the request; the bound is against the exact A
-    req = float(e) / 2
+    req = float(e) * (1 - 1e-6)       # first ask for the budget itself (our bound decides), then smaller
     for _ in range(tries):
         qc = gridsynth_rz(x, req)
         word = [ins.operation.name for ins in qc.data]
