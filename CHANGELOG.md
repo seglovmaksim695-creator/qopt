@@ -21,6 +21,16 @@ Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.
 * `save_qc` writes Toffoli (`ccx`) gates.
 
 ### Fixed
+* **One standard-reading gate for every command that reads OpenQASM text and may say PROVED** (audit AUD2: H3, H4, H5).
+  `rot fold`, `dyadic prove`, `prove`, `kprove` and `aprove` pass `qoptct.stdgate`: angle expressions with a number or an
+  intermediate value above 2^20, any function (sin, cos, sqrt, ...) or a division by pi are refused; the text is read by Qiskit
+  (for angle-free files with conditions Qiskit does not read, `c[0] ^ c[1] && c[2]`, by the openqasm3 reference parser) and
+  compared gate by gate with an ABSOLUTE angle tolerance modulo 2 pi (the difference is computed exactly), or as matrices up to 10
+  qubits.  Otherwise the answer is UNKNOWN / NOT_PROVED with the reason.  Before: a relative tolerance hid `u1(1e20+1000.5)`,
+  `p((1e20+pi/4)-1e20)` was proved equal to `t`, `1/pi` and `tan(pi/8)` were read as 0 and -1 by rot, and `qoptct prove` skipped a
+  gate written on the same line as `OPENQASM` / `include` / `qubit` / `barrier`.  The verify parser now splits statements at `;` and
+  gives `&` precedence over `^` in conditions (OpenQASM 3).  `dyadic --exact-phase` needs OpenQASM 3 without U/u3/u2.
+  The Kaliski n = 256 canary evidence was regenerated for the changed `qoptct/verify` (22 counted, 13 targeted, as before).
 * **`qoptct rot fold` / `qoptct dyadic prove` and OpenQASM 3 integer division** (audit AUD1). In OpenQASM 3 `n/d` of two integer
   literals is integer division (Qiskit reads `7/2` as 3). `rot fold` wrote large exact constants as `n/d` and read them back as exact
   fractions, so it answered PROVED for a file that every standard reader reads as another circuit; `dyadic prove` read `1/2*pi` as pi/2.
