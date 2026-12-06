@@ -273,7 +273,7 @@ def test_qasm_sparse_and_prove(p, legacy, tmp_path):
     q = C.to_qasm()
     s = verify.check_sparse(QasmText(q), ref, clean=True, trials=2)
     assert s['ok'], s
-    r = verify.prove(q, ref, clean=True, budget_sec=240)
+    r = verify.prove(QasmText(q), ref, clean=True, budget_sec=240)
     assert r['status'] == 'PROVED', r
 
 
