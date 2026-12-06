@@ -245,6 +245,10 @@ def main(argv):
     o.add_argument('--budget', type=float, default=60.0, help='seconds for each proof (default 60)')
     o.add_argument('--exact-angles', action='store_true', help='see rot fold')
     o.add_argument('--no-cx', action='store_true', help='skip the CX pass')
+    o.add_argument('--blocks', action='store_true',
+                   help='after the proved optimizer, re-synthesise 2-qubit blocks (KAK, <= 3 CX) with a rigorous '
+                        'certificate; a changed result is PROVED-WITHIN-EPS (see qoptct.rot.blocks)')
+    o.add_argument('--eps', default='1e-9', help='with --blocks: largest allowed total distance (default 1e-9)')
     try:
         a = p.parse_args(argv)
     except SystemExit as e:
@@ -260,7 +264,10 @@ def main(argv):
         print('error: cannot read %s: %s' % (a.input, e), file=sys.stderr)
         return EXIT_INPUT
     try:
-        if a.cmd == 'optimize':
+        if a.cmd == 'optimize' and a.blocks:
+            from .blocks import optimize_blocks_text
+            out_text, rep = optimize_blocks_text(text, a.qasm, a.budget, a.eps, cx=not a.no_cx)
+        elif a.cmd == 'optimize':
             out_text, rep = optimize_text(text, a.qasm, a.budget, a.exact_angles, cx=not a.no_cx)
         else:
             out_text, rep = fold_text(text, a.qasm, a.budget, a.exact_angles)
@@ -274,9 +281,14 @@ def main(argv):
             fh.write(out_text)
         code = EXIT_OK
         b, af = rep['before'], rep['after']
-        msg = ('PROVED (%s, %.2fs): phases %d -> %d, arbitrary %d -> %d, T-like %d -> %d, CX %d -> %d'
-               % (rep['proof'].get('method'), rep['proof'].get('time', 0), b['ph'], af['ph'], b['arbitrary'],
-                  af['arbitrary'], b['t_like'], af['t_like'], b['cx_total'], af['cx_total']))
+        if rep.get('status') == 'PROVED-WITHIN-EPS':
+            bs = rep['blocks_stage']
+            msg = ('PROVED-WITHIN-EPS (rigorous bound %s, up to a global phase): %d of %d blocks re-synthesised, '
+                   'block CX %d -> %d' % (rep['bound_upper'], bs['replaced'], bs['blocks'], bs['cx_before'], bs['cx_after']))
+        else:
+            msg = ('PROVED (%s, %.2fs): phases %d -> %d, arbitrary %d -> %d, T-like %d -> %d, CX %d -> %d'
+                   % (rep['proof'].get('method'), rep['proof'].get('time', 0), b['ph'], af['ph'], b['arbitrary'],
+                      af['arbitrary'], b['t_like'], af['t_like'], b['cx_total'], af['cx_total']))
     else:
         with open(a.output, 'w', encoding='utf-8') as fh:
             fh.write(text)
