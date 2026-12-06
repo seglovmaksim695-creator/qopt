@@ -31,7 +31,7 @@ def test_formal_native_bases(basis):
     qc = _ghz_ish()
     tc, init, fin = _routed(qc, basis, 5, layout=[0, 2, 4])
     ok, label = F.verify_formal(qc, tc, init, fin)
-    assert ok is True and label == "proved-qcec" and F.is_proof(label)
+    assert ok is True and label == "checked-qcec" and not F.is_proof(label)
 
 
 def test_formal_refutes_mutation_and_wrong_maps():
@@ -52,7 +52,8 @@ def test_qcec_false_refutation_is_cross_checked(monkeypatch):
     qc = _ghz_ish()
     tc, init, fin = _routed(qc, ["cx", "rz", "sx", "x"], 4)
     monkeypatch.setattr(F, "qcec_equivalence", lambda *a, **k: "not_equivalent")
-    assert F.verify_formal(qc, tc, init, fin) == (True, "checked-numeric")
+    # FIX5: the two checks disagree -> "unverified" (not handed out without allow_unverified)
+    assert F.verify_formal(qc, tc, init, fin) == (None, "unverified")
     bad = tc.copy()
     bad.x(fin[0])
     assert F.verify_formal(qc, bad, init, fin) == (False, "refuted")
@@ -74,18 +75,18 @@ def test_formal_ancilla_must_return_to_zero_but_may_be_a_control():
     qc.h(0); qc.cx(0, 1)
     comp = QuantumCircuit(3)
     comp.h(0); comp.cx(0, 2)           # logical 0 -> qubit 0, logical 1 -> qubit 2; qubit 1 is an ancilla
-    assert F.verify_formal(qc, comp, [0, 2], [0, 2]) == (True, "proved-qcec")
+    assert F.verify_formal(qc, comp, [0, 2], [0, 2]) == (True, "checked-qcec")
     dirty = comp.copy()
     dirty.cx(0, 1)                      # leaves the ancilla entangled with the data: not the logical circuit
     assert F.verify_formal(qc, dirty, [0, 2], [0, 2])[0] is False
     ctrl = QuantumCircuit(3)
     ctrl.cx(1, 2)                       # controlled by an ancilla in |0>: the identity on the allowed inputs
     ctrl.compose(comp, inplace=True)
-    assert F.verify_formal(qc, ctrl, [0, 2], [0, 2]) == (True, "proved-qcec")
+    assert F.verify_formal(qc, ctrl, [0, 2], [0, 2]) == (True, "checked-qcec")
     # the output permutation: the same circuit followed by a swap, with the maps saying so
     sw = comp.copy()
     sw.swap(0, 2)
-    assert F.verify_formal(qc, sw, [0, 2], [2, 0]) == (True, "proved-qcec")
+    assert F.verify_formal(qc, sw, [0, 2], [2, 0]) == (True, "checked-qcec")
     assert F.verify_formal(qc, sw, [0, 2], [0, 2])[0] is False
 
 
@@ -112,7 +113,7 @@ def hh():
 def test_compile_hw_labels_and_fast_default(hh):
     qc = _ghz_ish()
     r = compile_hw(qc, hh, strategies=["qiskit", "hw"])
-    assert r.mode == "fast" and r.verified is True and r.verification == "proved-qcec"
+    assert r.mode == "fast" and r.verified is True and r.verification == "checked-qcec"
     assert valid_for(r.circuit, hh) and r.reproducible
 
 
@@ -174,6 +175,47 @@ def test_cli_deep_flag_and_labels(tmp_path, capsys):
     src = tmp_path / "in.qasm"
     src.write_text(qasm2.dumps(_ghz_ish()))
     rc = main_hw([str(src), "--backend", "heavyhex:3", "-o", str(tmp_path / "o.qasm"), "--strategies", "qiskit,hw",
-                  "--require-proof"])
+                  "--require-qcec"])
     out = capsys.readouterr().out
-    assert rc == 0 and "verification: proved-qcec" in out and "mode: fast" in out
+    assert rc == 0 and "verification: checked-qcec" in out and "mode: fast" in out
+
+
+def test_require_proof_rejects_qcec_label_but_require_qcec_accepts(hh):
+    """FIX5 (AUD5 H2): checked-qcec is not an exact proof; --require-proof never accepts it."""
+    with pytest.raises(HwUnverified):
+        compile_hw(_ghz_ish(), hh, strategies=["qiskit"], require_proof=True)
+    r = compile_hw(_ghz_ish(), hh, strategies=["qiskit"], require_qcec=True)
+    assert r.verification == "checked-qcec"
+
+
+def test_cli_require_proof_exit_3(tmp_path, capsys):
+    from qiskit import qasm2
+    from qoptct.hw.cli import main_hw
+    src = tmp_path / "in.qasm"
+    src.write_text(qasm2.dumps(_ghz_ish()))
+    rc = main_hw([str(src), "--backend", "heavyhex:3", "-o", str(tmp_path / "o.qasm"), "--strategies", "qiskit",
+                  "--require-proof"])
+    assert rc == 3 and not (tmp_path / "o.qasm").exists()
+
+
+def test_numeric_check_is_strict():
+    """FIX5: 1 - |<a|b>| <= 1e-12: an extra rz(1e-4) (infidelity ~2.5e-9) is refuted; the old test (1e-6) let it pass."""
+    qc = _ghz_ish()
+    tc, init, fin = _routed(qc, ["cx", "rz", "sx", "x"], 4)
+    assert F.verify_formal(qc, tc, init, fin, max_qubits=0) == (True, "checked-numeric")
+    bad = tc.copy()
+    bad.rz(1e-4, fin[0])
+    assert F.verify_formal(qc, bad, init, fin, max_qubits=0) == (False, "refuted")
+    bad2 = tc.copy()
+    bad2.rz(1e-3, fin[1])
+    assert F.verify_formal(qc, bad2, init, fin, max_qubits=0) == (False, "refuted")
+
+
+def test_qcec_tolerance_is_not_a_proof():
+    """FIX5: QCEC accepts tiny deviations (AUD5: one extra rz(1e-8)); such a result may only be labelled checked-qcec."""
+    qc = _ghz_ish()
+    tc, init, fin = _routed(qc, ["cx", "rz", "sx", "x"], 4)
+    bad = tc.copy()
+    bad.rz(1e-9, fin[0])
+    ok, label = F.verify_formal(qc, bad, init, fin)
+    assert not F.is_proof(label) and label in ("checked-qcec", "refuted", "unverified")

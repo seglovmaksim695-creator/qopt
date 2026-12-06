@@ -12,20 +12,23 @@ followed by a swap network that carries logical qubit i to the position of ``fin
 ``init_map`` are marked *ancillary* in both circuits, so QCEC compares the circuits on the subspace where they start in
 |0> and requires that the outputs agree there (ancillas are NOT garbage: they must return to |0>).
 
-Labels (as in 0.9; only ``proved-*`` is a proof):
-  ``proved-qcec``      QCEC answered ``equivalent`` or ``equivalent_up_to_global_phase`` (``probably_equivalent`` is a
-                       sampling answer and is NOT accepted);
-  ``refuted``          QCEC answered ``not_equivalent``;
-  ``checked-numeric``  QCEC had no answer (or > ``max_qubits`` used qubits) and the numerical state-vector check passed;
-  ``unverified``       nothing could be checked.
-QCEC works with floating-point decision diagrams (tolerance ~1e-13), not with exact arithmetic: it is a formal
-method for the circuit structure but not a symbolic proof like ``proved-exact`` of ``qoptct.verify``.
+Labels (FIX5, after audit AUD5 H2: NO label of this module is a proof; ``proved-*`` is reserved for the exact provers
+of qoptct.verify / qoptct.dyadic, which do not read arbitrary-angle hardware circuits):
+  ``checked-qcec``     QCEC answered ``equivalent`` or ``equivalent_up_to_global_phase`` (``probably_equivalent`` is a
+                       sampling answer and is NOT accepted).  QCEC computes with floating-point decision diagrams and
+                       a tolerance: it answered "equivalent" for circuits whose true distance was up to ~4e-8 (one extra
+                       rz(1e-8); 24000 nearly cancelling rotations).  NOT a proof;
+  ``refuted``          QCEC answered ``not_equivalent`` and the numerical check agrees;
+  ``checked-numeric``  QCEC had no answer (or > ``max_qubits`` used qubits) and the numerical state-vector check passed
+                       (1 - |<a|b>| <= NUMERIC_INFIDELITY on NUMERIC_TRIALS random product states);
+  ``unverified``       nothing could be checked, OR QCEC said ``not_equivalent`` while the numerical check passed (the
+                       two checks disagree: never handed out without ``allow_unverified``).
 """
 from qiskit import QuantumCircuit
 
 from .check import _compact, verify_compiled
 
-PROVED = "proved-qcec"
+CHECKED_QCEC = "checked-qcec"
 BASIS = ["u", "cx", "swap"]
 
 
@@ -79,7 +82,7 @@ def qcec_equivalence(A, B, src, k, timeout=60.0):
 
 
 def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.0, numeric_fallback=True,
-                  max_numeric_qubits=26):
+                  max_numeric_qubits=24):
     """-> (True | False | None, label).  See the module doc for the labels."""
     n = logical.num_qubits
     init_map, final_map = list(init_map), list(final_map)
@@ -94,12 +97,12 @@ def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.
         except Exception as e:  # QCEC missing or failing: fall back, never claim a proof
             verdict = "error:" + type(e).__name__
         if verdict in ("equivalent", "equivalent_up_to_global_phase"):
-            return True, PROVED
+            return True, CHECKED_QCEC
         if verdict == "not_equivalent":
             # QCEC's floating-point decision diagrams can report a FALSE "not_equivalent" on long dense circuits with
             # arbitrary angles (seen in HW2 on randomcircuit_10: 4000 gates, answer depended on the qubit order).
-            # So a refutation is final only when the numerical check agrees; if it says "equal" the circuit is NOT
-            # called proved (the formal answer and the numerical one disagree) and gets the numeric label.
+            # So a refutation is final only when the numerical check agrees; if it says "equal" the two checks
+            # disagree and the candidate is "unverified" (FIX5; it was labelled checked-numeric before).
             if not numeric_fallback:
                 return False, "refuted"
             try:
@@ -107,7 +110,7 @@ def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.
             except RuntimeError:
                 rn = None
             if rn is True:
-                return True, "checked-numeric"
+                return None, "unverified"
             return False, "refuted"
     if not numeric_fallback:
         return None, "unverified"
@@ -123,4 +126,9 @@ def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.
 
 
 def is_proof(label):
+    """True only for an exact proof label (proved-*).  No label of this module is one (FIX5)."""
     return label is not None and label.startswith("proved-")
+
+
+def is_qcec_checked(label):
+    return label == CHECKED_QCEC

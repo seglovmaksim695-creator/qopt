@@ -190,6 +190,20 @@ def prove_twin(n, twin_prims, ref_prims, budget=60.0, with_bound=True):
     return f
 
 
+def reader_disc(std):
+    """FIX5 (AUD5 H1): the exact discrepancy (Fraction, radians) between OUR exact reading of a file and the standard
+    reader's (Qiskit float) reading, from the answer of qoptct.stdgate.check; it is a strict upper bound of the operator
+    norm of the difference of the two unitaries (up to a global phase).  None: no rigorous bound exists."""
+    d = std.get('discrepancy')
+    return None if d is None else Fraction(d)
+
+
+def upper_float(x):
+    """Fraction >= 0 -> a float that is >= x (rounded up), for the reports."""
+    f = float(x)
+    return f if Fraction(f) >= x else math.nextafter(f, math.inf)
+
+
 def strip_gph(prims):
     return [p for p in prims if p[0] != 'gph']
 
@@ -224,6 +238,7 @@ def decide(proof_verdict, total, eps):
 def check_texts(ref_text, real_text, eps, budget=60.0, ulps=64):
     """`qoptct rot check REF REAL`: is the circuit REAL (for example the float output of another compiler) equal to
     REF up to a global phase, exactly (PROVED) or within a rigorous eps (PROVED-WITHIN-EPS)?  -> report dict.
+    The exact discrepancy between our reading and the Qiskit reading of BOTH files is added too (FIX5: PROVED only when it is 0).
     Reference: read exactly (floats = doubles); its own float literals within 32 ulp of pi*p/2^k are read as that
     angle (the usual qoptct reading) and the cost of that reading is ADDED to the bound (term `reference_reading`)."""
     import time
@@ -236,6 +251,7 @@ def check_texts(ref_text, real_text, eps, budget=60.0, ulps=64):
     ref_s = loads(ref_text, snap=True, terminal_measure='keep')
     real = loads(real_text, snap=False, terminal_measure='keep')
     rep.update(qubits=ref_x.n, gates_ref=len(ref_x.gates), gates_real=len(real.gates))
+    disc = {}
     for tag, text, c in (('reference', ref_text, ref_x), ('real', real_text, real)):
         s = check_text(text, c)
         rep.setdefault('standard_reader', {})[tag] = s
@@ -243,6 +259,15 @@ def check_texts(ref_text, real_text, eps, budget=60.0, ulps=64):
             rep.update(status='NOT_PROVED', why='the standard reader (Qiskit) does not confirm our reading of the %s '
                        'file: %s' % (tag, s['why']), time=round(time.time() - t0, 3))
             return rep
+        disc[tag] = reader_disc(s)
+        if disc[tag] is None:
+            rep.update(status='NOT_PROVED', why='no rigorous bound for the difference between our reading and the '
+                       'standard reader\'s reading of the %s file (matrix check only)' % tag,
+                       time=round(time.time() - t0, 3))
+            return rep
+        s['discrepancy'] = upper_float(disc[tag])
+    d_read = disc['reference'] + disc['real']
+    rep['reader_discrepancy'] = upper_float(d_read)
     if real.n != ref_x.n or real.measures != ref_x.measures:
         rep.update(status='NOT_PROVED', why='different number of qubits or different final measurements',
                    time=round(time.time() - t0, 3))
@@ -260,12 +285,12 @@ def check_texts(ref_text, real_text, eps, budget=60.0, ulps=64):
         rep.update(status='NOT_PROVED', why='no bound: %s' % e, time=round(time.time() - t0, 3))
         return rep
     r = prove_twin(n, p_twin, p_ref_s, budget)
-    verdict, total = add_proof_bound(r, b_ref + b_out)
+    verdict, total = add_proof_bound(r, b_ref + b_out + d_read)
     rep['proof'] = {k: v for k, v in r.items() if k != 'tried'}
     if r.get('tried'):
         rep['proof']['tried'] = [list(map(str, t)) for t in r['tried']]
     rep['bound'] = dict(total=str(total), total_upper=fmt_up(total), reference_reading=fmt_up(b_ref),
-                        real_vs_twin=fmt_up(b_out), twin_vs_reference=fmt_up(Fraction(r.get('extra_bound', 0))),
+                        real_vs_twin=fmt_up(b_out), reader_discrepancy=fmt_up(d_read), twin_vs_reference=fmt_up(Fraction(r.get('extra_bound', 0))),
                         n_terms=len(terms))
     rep['status'], why = decide(verdict, total, eps)
     if why:

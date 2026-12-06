@@ -91,6 +91,10 @@ def fold_text(text, version_out=None, budget=60.0, exact=False):
                               + str(std_out['why']))
                 continue
             rep['standard_reader']['output'] = std_out
+            if std_in.get('discrepancy') is not None and std_out.get('discrepancy') is not None:
+                from .epsilon import upper_float
+                # FIX5 (AUD5 H1): PROVED here allows our reading to differ from Qiskit's by up to 1e-9 rad per file
+                rep['reader_discrepancy'] = upper_float(std_in['discrepancy'] + std_out['discrepancy'])
             # equality INCLUDING the global phase is claimed only when nothing about the phase is uncertain
             exact_phase = (r.get('global_phase_zero') is True and std_in['phase_agree'] and std_out['phase_agree']
                            and ver == 3 and ver_in == 3 and not c.rec.get('n_phase_convention')

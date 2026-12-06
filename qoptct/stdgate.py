@@ -618,9 +618,9 @@ def _structure(ours, theirs, tol):
             return None
         total += r
         if total > tol:
-            return False, False
+            return False, False, None
     ph = angle_diff(ours.gph, theirs.gph)
-    return True, ph is not None and total + ph <= tol
+    return True, ph is not None and total + ph <= tol, total
 
 
 def _unitary_part(qc):
@@ -671,7 +671,7 @@ def _norm_close(A, B, tol=None):
 
 
 def _dense(ours, theirs_qc, trials=3, seed=12345):
-    """-> (same up to the global phase, same global phase) by Qiskit Operator with random parameter values."""
+    """-> (same up to the global phase, same global phase, has parameters) by Qiskit Operator with random parameter values."""
     import random
     import numpy as np
     from qiskit.quantum_info import Operator
@@ -688,7 +688,7 @@ def _dense(ours, theirs_qc, trials=3, seed=12345):
         u1, e1 = _norm_close(A.data, B.data)
         up = up and u1
         ex = ex and e1
-    return up, ex and up
+    return up, ex and up, bool(a.parameters or b.parameters)
 
 
 def check(text, ours, tol=ANGLE_TOL, angle_free_fallback=False):
@@ -696,7 +696,7 @@ def check(text, ours, tol=ANGLE_TOL, angle_free_fallback=False):
     callable () -> Program (called after the angle scan).  angle_free_fallback: when Qiskit cannot read the text, read
     it with the reference parser (angle-free subset of qoptct.verify only).
     -> dict(agree, phase_agree, method, reader, why); agree=False whenever the reading is not confirmed."""
-    res = dict(agree=False, phase_agree=False, method=None, reader=None, why=None)
+    res = dict(agree=False, phase_agree=False, method=None, reader=None, why=None, discrepancy=None)
     try:
         scan_angles(text)
         if callable(ours):
@@ -716,7 +716,7 @@ def check(text, ours, tol=ANGLE_TOL, angle_free_fallback=False):
             theirs = from_openqasm3_ast(text)
         s = _structure(ours, theirs, tol)
         if s is not None:
-            res.update(method='structure', agree=s[0], phase_agree=s[0] and s[1])
+            res.update(method='structure', agree=s[0], phase_agree=s[0] and s[1], discrepancy=s[2])
             if not s[0]:
                 res['why'] = ('the angles differ in the standard reading (sum of the differences over the circuit > '
                               '%g rad)' % tol)
@@ -729,8 +729,12 @@ def check(text, ours, tol=ANGLE_TOL, angle_free_fallback=False):
             raise Refused('different measurements in the standard reading')
         if ours.n != theirs.n or ours.n > MAX_DENSE:
             raise Refused('gate structure differs and %d qubits are too many for a matrix check' % ours.n)
-        up, ex = _dense(ours, flatten(qc))
+        up, ex, par = _dense(ours, flatten(qc))
         res.update(method='operator', agree=up, phase_agree=ex)
+        # FIX5: the matrix comparison is the only evidence here: its tolerance is the bound; with free parameters
+        # the matrices were only sampled, so there is no rigorous bound (None: the eps commands then refuse)
+        if up and not par:
+            res['discrepancy'] = Fraction(DENSE_ATOL)
         if not up:
             res['why'] = 'the matrices of the two readings differ'
         return res

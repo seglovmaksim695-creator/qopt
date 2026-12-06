@@ -677,7 +677,16 @@ def prove_qasm(qasm, reference, phase='global', clean=False, budget_sec=120.0, *
     except (ValueError, TypeError, KeyError, IndexError, OSError) as e:
         return dict(verdict='ERROR', method='input', reason='%s: %s' % (type(e).__name__, e),
                     time=round(time.time() - t0, 3))
-    return prove_equal(c, ref, phase=phase, ancillas=anc, budget_sec=budget_sec, **kw)
+    res = prove_equal(c, ref, phase=phase, ancillas=anc, budget_sec=budget_sec, **kw)
+    if isinstance(res, dict):
+        # FIX5 (AUD5 H1): how far (rad, strict upper bound, sum for both files) the standard (Qiskit) reading may be
+        # from our exact reading.  PROVED here allows up to stdgate.ANGLE_TOL per file; the eps status allows none.
+        ds = [getattr(x, 'std_check', None) for x in (c, ref)]
+        ds = [d.get('discrepancy') for d in ds if d]
+        if ds and all(d is not None for d in ds):
+            from ..rot.epsilon import upper_float
+            res['reader_discrepancy'] = upper_float(sum(ds))
+    return res
 
 
 def prove_dyadic(circuit, target, **kw):

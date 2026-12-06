@@ -9,7 +9,7 @@ Method (:func:`verify_compiled`): for a few random product states |psi> the circ
 state vector on the used physical qubits; the amplitude of |0...0> must have modulus 1.  If the two circuits differ,
 a random product state passes with probability 0 (the states on which two different unitaries agree up to a phase
 form a set of measure zero), so the test is a numerical proof up to floating-point tolerance; it is exponential in
-the number of used qubits (limit ``max_qubits``, default 26; above that the result is None = not checked).
+the number of used qubits (limit ``max_qubits``, default 24; above that the result is None = not checked).
 """
 import math
 
@@ -41,7 +41,7 @@ def _zero_amp(circ, k):
                       optimization_level=0)
         return complex(Statevector.from_label("0" * k).evolve(c).data[0])
     from qiskit import transpile
-    sim = AerSimulator(method="statevector", precision="single" if k > 24 else "double", max_parallel_threads=1,
+    sim = AerSimulator(method="statevector", precision="double", max_parallel_threads=1,
                        fusion_enable=True)
     c = circ.copy()
     c.save_amplitudes([0])
@@ -50,7 +50,19 @@ def _zero_amp(circ, k):
     return complex(res.data(0)["amplitudes"][0])
 
 
-def verify_compiled(logical, comp, init_map, final_map, trials=2, max_qubits=26, seed=1234):
+# FIX5 (AUD5 H2).  Pass condition per random state: 1 - |<a|b>| <= NUMERIC_INFIDELITY (the amplitude of |0..0> is the
+# overlap <psi| U_logical^dagger U_compiled |psi>).  1e-12 in infidelity is a state distance of about 1.4e-6; double
+# precision rounding over thousands of gates gives an infidelity of order 1e-15, so the threshold leaves a margin of
+# about 1e3 and no longer passes errors of 1e-3 as before (the old test accepted 1 - |a| up to 1e-6).  NUMERIC_TRIALS
+# independent random product states (3 random angles per qubit): a wrong circuit passes one state with probability 0
+# and a localized error is seen with the weight it has on random states; 4 states instead of 2.  Double precision
+# always (the single precision of Aer above 24 qubits has rounding errors of 1e-7), so the limit is 24 used qubits.
+NUMERIC_INFIDELITY = 1e-12
+NUMERIC_TRIALS = 4
+NUMERIC_MAX_QUBITS = 24
+
+
+def verify_compiled(logical, comp, init_map, final_map, trials=NUMERIC_TRIALS, max_qubits=NUMERIC_MAX_QUBITS, seed=1234):
     """True / False / None (too many used qubits).  ``logical``: circuit on n qubits without measurements;
     ``comp``: physical circuit; ``init_map[i]`` / ``final_map[i]``: physical qubit of logical qubit i at the
     start / at the end."""
@@ -72,7 +84,6 @@ def verify_compiled(logical, comp, init_map, final_map, trials=2, max_qubits=26,
     inv = QuantumCircuit(k)
     inv.compose(logical.inverse(), qubits=[idx[p] for p in final_map], inplace=True)
     rng = np.random.default_rng(seed)
-    tol = 2e-3 if k > 24 else 1e-6
     for _ in range(trials):
         ang = rng.uniform(0, 2 * math.pi, size=(n, 3))
         c = QuantumCircuit(k)
@@ -83,7 +94,7 @@ def verify_compiled(logical, comp, init_map, final_map, trials=2, max_qubits=26,
         for i in range(n):
             c.u(-ang[i, 0], -ang[i, 2], -ang[i, 1], idx[final_map[i]])
         a = _zero_amp(c, k)
-        if abs(abs(a) - 1.0) > tol:
+        if not (1.0 - abs(a) <= NUMERIC_INFIDELITY) or abs(a) > 1.0 + 1e-9:
             return False
     return True
 

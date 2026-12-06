@@ -274,7 +274,7 @@ class HwResult:
     candidates: list = field(default_factory=list)
     best: dict = field(default_factory=dict)   # best candidate per strategy
     logical: QuantumCircuit = None
-    verification: str = None   # proved-qcec | checked-numeric | unverified
+    verification: str = None   # checked-qcec | checked-numeric | unverified
     reproducible: bool = False  # fast mode without an emergency wall-clock stop
     mode: str = "fast"
     refuted: list = field(default_factory=list)  # strategies whose best candidate failed the check (dropped)
@@ -449,8 +449,8 @@ class HwUnverified(ValueError):
 
 
 def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fid", strategies=None, verify=True,
-               max_verify_qubits=26, qopt=True, qopt_seconds=None, alternatives=(), log=None, mode="fast",
-               require_proof=False, formal_qubits=12, allow_unverified=False, verify_all=False):
+               max_verify_qubits=24, qopt=True, qopt_seconds=None, alternatives=(), log=None, mode="fast",
+               require_proof=False, formal_qubits=12, allow_unverified=False, verify_all=False, require_qcec=False):
     """Compile the unitary circuit ``qc`` for ``backend`` (name, backend object or :class:`Device`).
 
     mode: ``"fast"`` (default) -- a reproducible work budget (Qiskit O3 for 3 seeds, router search of about
@@ -463,9 +463,12 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
     alternatives: equivalent logical circuits (same qubit order) to compile as well; they enter as "qopt+qiskit" /
     "qopt+hw" candidates and are verified against ``qc`` like everything else.
     Verification (``verify=True``): candidates are checked best-first by :func:`qoptct.hw.formal.verify_formal`
-    (formal QCEC proof with layout and output permutation up to ``formal_qubits`` used qubits, label ``proved-qcec``;
+    (formal QCEC proof with layout and output permutation up to ``formal_qubits`` used qubits, label ``checked-qcec``, NOT a proof: QCEC has a tolerance of about 1e-8;
     otherwise the numerical check, label ``checked-numeric``, up to ``max_verify_qubits``).  Only a verified candidate
-    is returned; a candidate that is REFUTED is dropped.  With ``require_proof`` only ``proved-*`` is accepted.  If
+    is returned; a candidate that is REFUTED is dropped; QCEC "not equivalent" with a passing numerical check is
+    ``unverified``.  With ``require_proof`` only an exact ``proved-*`` label is accepted (this module produces none, so
+    it always fails for hardware circuits); with ``require_qcec`` ``checked-qcec`` is accepted as well (the caller
+    accepts the tolerance of QCEC).  If
     nothing is verified :class:`HwUnverified` is raised, or with ``allow_unverified`` the Qiskit reference is returned
     with ``verification == "unverified"``.
     Returns :class:`HwResult`; ``result.circuit`` is on the physical qubits of the device, the logical qubit i
@@ -559,11 +562,11 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
             if c.verified is False:
                 refuted.append(c.name)
                 say(f"candidate {c.name} REFUTED / invalid for the device: dropped")
-            elif c.verified is True and win is None and (not require_proof or is_proof(c.verification)):
+            elif c.verified is True and win is None and (not (require_proof or require_qcec) or is_proof(c.verification) or (require_qcec and c.verification == 'checked-qcec')):
                 win = c
         if win is None:
             if not allow_unverified:
-                raise HwUnverified("no candidate could be verified (" + ("proof required; " if require_proof else "")
+                raise HwUnverified("no candidate could be verified (" + ("proof required; " if require_proof else "QCEC check required; " if require_qcec else "")
                                    + f"used qubits above the checker limit?); refuted: {refuted or 'none'}")
             win = next((c for c in order if c.name == "qiskit" and c.verified is not False), None) or order[0]
             win.verification = "unverified"

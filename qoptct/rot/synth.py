@@ -19,8 +19,8 @@ The certificate is not trusted: a wrong certificate makes the proof or the bound
 from fractions import Fraction
 
 from .angle import Ang
-from .epsilon import (STATUS_EPS, TwinMismatch, add_proof_bound, bound_pairs, decide, prove_twin, strip_gph,
-                      to_fraction)
+from .epsilon import (STATUS_EPS, TwinMismatch, add_proof_bound, bound_pairs, decide, prove_twin, reader_disc,
+                      strip_gph, to_fraction, upper_float)
 from .rigorous import NotNumeric, fmt_up
 from .zomega import WORD_GATES, BadWord, word_distance_upper
 
@@ -82,11 +82,19 @@ def verify_synth(in_text, out_text, cert, eps, budget=60.0):
     in_x = loads(in_text, snap=False, terminal_measure='keep')
     in_s = loads(in_text, snap=True, terminal_measure='keep')
     out = loads(out_text, snap=False, terminal_measure='keep')
+    d_read = Fraction(0)
     for tag, text, c in (('input', in_text, in_x), ('output', out_text, out)):
         s = check_text(text, c)
         rep.setdefault('standard_reader', {})[tag] = s
         if not s['agree']:
             return fail('the standard reader (Qiskit) does not confirm our reading of the %s: %s' % (tag, s['why']))
+        d = reader_disc(s)
+        if d is None:
+            return fail('no rigorous bound for the difference between our reading and the standard reader\'s reading '
+                        'of the %s (matrix check only)' % tag)
+        s['discrepancy'] = upper_float(d)
+        d_read += d
+    rep['reader_discrepancy'] = upper_float(d_read)
     if out.n != in_x.n or out.measures != in_x.measures:
         return fail('different number of qubits or different final measurements')
     for name, qs, angs in out.gates:
@@ -118,14 +126,14 @@ def verify_synth(in_text, out_text, cert, eps, budget=60.0):
         b_in, _ = bound_pairs(strip_gph(p_in_x), strip_gph(p_in_s))
     except TwinMismatch as ex:
         return fail('no bound for the reading of the input: %s' % ex)
-    total += b_in
+    total += b_in + d_read
     _, p_tw = tw.prims()
     r = prove_twin(n, p_tw, p_in_s, budget, with_bound=False)      # the synthesis twin must be EXACT
     verdict, total = add_proof_bound(r, total)
     rep['proof'] = {k: v for k, v in r.items() if k != 'tried'}
     if r.get('tried'):
         rep['proof']['tried'] = [list(map(str, t)) for t in r['tried']]
-    rep['bound'] = dict(total=str(total), total_upper=fmt_up(total), input_reading=fmt_up(b_in),
+    rep['bound'] = dict(total=str(total), total_upper=fmt_up(total), input_reading=fmt_up(b_in), reader_discrepancy=fmt_up(d_read),
                         words=len(terms), largest_word=fmt_up(max(terms)) if terms else '0')
     rep['status'], why = decide(verdict, total, eps)
     if why:
@@ -154,6 +162,14 @@ def synth_text(text, eps, fold_first=True, version_out=None, budget=60.0):
     except TwinMismatch as ex:
         rep.update(status='NOT_PROVED', why='no bound for the reading of the input: %s' % ex)
         return None, rep
+    from .stdcheck import check_text
+    d_in = reader_disc(check_text(text, c_x))
+    if d_in is None:
+        rep.update(status='NOT_PROVED', why='no rigorous bound for the difference between our reading and the standard '
+                   'reader\'s reading of the input')
+        return None, rep
+    b_in += d_in
+    rep['reader_discrepancy_input'] = rep['reader_discrepancy'] = upper_float(d_in)
     prims = fold(n, p_in) if fold_first else p_in
     rot = [p for p in prims if p[0] == 'ph' and not is_pi4(p[2].mod(2))]
     N = len(rot)
@@ -196,6 +212,8 @@ def synth_text(text, eps, fold_first=True, version_out=None, budget=60.0):
     out = Circ(n, gates, Ang(), {}, c_s.measures, c_s.ncl)
     out_text = dumps(out, ver)
     v = verify_synth(text, out_text, cert, eps, budget)
+    if v.get('reader_discrepancy') is not None:
+        rep['reader_discrepancy'] = v['reader_discrepancy']
     rep.update(status=v['status'], verification=v, certificate=_cert_json(cert), gates_out=len(gates),
                t_count=sum(1 for g in gates if g[0] in T_GATES), bound=v.get('bound', {}),
                time=round(time.time() - t0, 3))

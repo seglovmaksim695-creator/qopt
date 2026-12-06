@@ -314,7 +314,7 @@ def main(argv=None):
     r.add_argument("--suite", default="std"); r.add_argument("--shard", default="0/1")
     r.add_argument("--seeds", type=int, default=10); r.add_argument("--seconds", type=float, default=20)
     r.add_argument("--only"); r.add_argument("--force", action="store_true")
-    r.add_argument("--verify-max", type=int, default=26); r.add_argument("--qopt-seconds", type=float, default=60)
+    r.add_argument("--verify-max", type=int, default=24); r.add_argument("--qopt-seconds", type=float, default=60)
     s = sp.add_parser("sim")
     s.add_argument("--backend", default="fake_torino"); s.add_argument("--out", required=True)
     s.add_argument("--shots", type=int, default=4000); s.add_argument("--max-qubits", type=int, default=12)

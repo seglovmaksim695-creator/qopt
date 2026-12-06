@@ -356,3 +356,39 @@ def test_check_rewritten_skeleton_proved_by_pauli_frame():
     r = E.check_texts(ref, real, '1e-14', 30)
     assert dist(dense(real), dense(ref)) < 1e-12
     assert r['status'] in ('PROVED', E.STATUS_EPS), r.get('why')
+
+
+# ---- FIX5 (AUD5 H1): the reading difference "our exact reading vs Qiskit float" is part of the bound ----------------
+_H2 = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
+
+
+def test_reader_discrepancy_is_added_pi_multiple():
+    """`h; rz(pi*100000)` vs `h`: Qiskit's float reading is 1.7e-11 away; the old answer was PROVED (exact) at eps 1e-12."""
+    from qoptct.rot.epsilon import check_texts
+    ref, real = _H2 + 'h q[0];\nrz(pi*100000) q[0];\n', _H2 + 'h q[0];\n'
+    r = check_texts(ref, real, '1e-12')
+    assert r['status'] == 'NOT_PROVED' and r['reader_discrepancy'] > 1e-12
+    r = check_texts(ref, real, '1e-9')
+    assert r['status'] == 'PROVED-WITHIN-EPS' and r['reader_discrepancy'] > 0   # never plain PROVED
+
+
+def test_reader_discrepancy_zero_still_proved():
+    from qoptct.rot.epsilon import check_texts
+    t = _H2 + 'h q[0];\nt q[0];\n'
+    r = check_texts(t, t, '1e-12')
+    assert r['status'] == 'PROVED' and r['reader_discrepancy'] == 0
+    # a float literal of pi/4 is never exactly the angle pi/4 for Qiskit: the status is WITHIN-EPS with a ~1e-16 bound
+    t = _H2 + 'h q[0];\nrz(pi/4) q[0];\n'
+    r = check_texts(t, t, '1e-12')
+    assert r['status'] == 'PROVED-WITHIN-EPS' and 0 < r['reader_discrepancy'] < 1e-15
+
+
+def test_reader_discrepancy_arithmetic_and_synth():
+    from qoptct.rot.epsilon import check_texts
+    from qoptct.rot.synth import synth_text
+    ref = _H2 + 'rz(1000000*0.1-100000) q[0];\n' * 20
+    r = check_texts(ref, _H2, '1e-12')
+    assert r['status'] != 'PROVED' and r['reader_discrepancy'] > 1e-12 and r['status'] == 'NOT_PROVED'
+    out, rep = synth_text(_H2 + 'h q[0];\nrz(1000000*0.1-100000) q[0];\n' * 100, '1e-10')
+    assert rep['reader_discrepancy'] > 0 and (out is None or rep['bound']['reader_discrepancy'])
+    assert out is None or rep['status'] == 'PROVED-WITHIN-EPS'
