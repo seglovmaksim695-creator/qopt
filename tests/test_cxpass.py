@@ -81,7 +81,7 @@ def test_improve_c2_strict_with_reference():
     try:  # independent dense simulator of the verify team, if present
         from qoptct.verify import check_dense
         from qoptct.qsource import QasmText
-            assert check_dense(QasmText(out), p, clean=False, trials=10)["ok"]
+        assert check_dense(QasmText(out), p, clean=False, trials=10)["ok"]
     except ImportError:
         pass
 
