@@ -169,6 +169,8 @@ Angles: our reading is exact; Qiskit's is a float. The check accepts the two rea
 circuit** of |our angle − Qiskit's angle| (modulo 2π) is at most 1e-9 rad — one tolerance for the whole circuit, not per gate.
 PROVED therefore means: the circuit Qiskit reads from the file and the proved circuit differ by at most 1e-9 in operator norm
 (up to the global phase, unless the report says the phase was checked too); for circuits without angles they are the same circuit.
+Every report of `rot fold`, `dyadic prove` and `qoptct prove` carries `reader_discrepancy`: a strict upper bound (radians) of that
+difference for the file(s) of the answer. **The ordinary PROVED allows it up to 1e-9 per circuit; the eps status does not** (next section).
 
 The answer is UNKNOWN / NOT PROVED (never PROVED), with the reason, when:
 * an angle expression has a number or an intermediate value above 2^20, a function (sin, cos, sqrt, exp, ...), a division by π
@@ -310,7 +312,7 @@ qoptct hw --backend fake_torino in.qasm -o out.qasm --report out.json
 ```python
 from qoptct.hw import compile_hw
 r = compile_hw(qc, "fake_torino")                    # fast mode (default); mode="deep" for the slow search
-r.verification                                        # proved-qcec | checked-numeric
+r.verification                                        # checked-qcec | checked-numeric | unverified
 r.circuit, r.init_map, r.final_map, r.metrics["twoq"], r.metrics["fid"], r.strategy, r.verified
 ```
 
@@ -344,11 +346,11 @@ output permutation* (ancilla qubits that carry no logical qubit must start and e
 
 | label (`HwResult.verification`) | meaning |
 |---|---|
-| `proved-qcec` | MQT QCEC (decision diagrams / ZX) says equivalent, up to a global phase, for **all** inputs; up to 12 used qubits. ECR/CZ/SX/RZ are first rewritten exactly to {u, cx, swap}, because QCEC does not know ECR. QCEC works with floating-point diagrams: a formal method, not exact arithmetic like `proved-exact` |
-| `checked-numeric` | QCEC gave no answer or more than 12 used qubits: random product states on the used qubits (up to 26), a numerical check, **not** a proof |
-| `unverified` | nothing could be checked: **no result is returned** (exit code 3), unless `--allow-unverified` (then the Qiskit result, exit 2) |
+| `checked-qcec` | MQT QCEC (decision diagrams / ZX) says equivalent, up to a global phase, up to 12 used qubits; ECR/CZ/SX/RZ are first rewritten exactly to {u, cx, swap}, because QCEC does not know ECR. **Not a proof**: QCEC computes in floating point with a tolerance of about 1e-8 per angle; the audit AUD5 got "equivalent" for one extra `rz(1e-8)` (true distance 5e-9) and for 24000 nearly cancelling rotations (true distance 3.6e-8). Until 0.10 this label was called `proved-qcec` |
+| `checked-numeric` | QCEC gave no answer or more than 12 used qubits: 4 random product states on the used qubits (up to 24, double precision), each must give 1 - \|<a\|b>\| <= 1e-12 (state distance about 1.4e-6; rounding gives about 1e-15 per circuit, so the margin is 1e3). A numerical check, **not** a proof: an error below about 1e-6 (an extra `rz(1e-6)` has infidelity 2.5e-13) is not seen |
+| `unverified` | nothing could be checked, **or QCEC said "not equivalent" while the numerical check passed** (the two checks disagree; seen on random circuits with 4000 gates): **no result is returned** (exit code 3), unless `--allow-unverified` (then the Qiskit result, exit 2) |
 
-A candidate that fails the check is dropped (`HwResult.refuted`). `--require-proof` accepts `proved-*` only.
+A candidate that fails the check is dropped (`HwResult.refuted`). **No label of the hardware mode is an exact proof** (the exact provers do not read arbitrary angles): `--require-proof` accepts `proved-*` only, so for a hardware circuit it always ends with exit code 3. If you accept the tolerance of QCEC (about 1e-8 in operator norm, see the table), use the separate flag `--require-qcec` (`require_qcec=True`): it accepts `checked-qcec` and nothing weaker.
 
 **"Better" is a statement about a model, not about the real chip.** The fidelity is the product of gate, readout and idle (T1/T2)
 terms from one calibration snapshot of a fake backend (`qoptct.hw.metrics`); the real-chip check above measured only 0-5 % gain, and the
@@ -672,14 +674,13 @@ a sum over gates (triangle inequality): for a float angle 2|sin(d/4)| <= |d|/2, 
 of the word's matrix, which is computed exactly in Z[1/sqrt2, i] with integers.  All bound arithmetic is rational: pi, sqrt 2,
 cos and sin are enclosed in intervals with outward rounding; no floating point.  A float literal means the IEEE double it
 denotes; the reference is read in the usual way (floats within 32 ulp of pi*p/2^k as that angle) and the cost of that reading is
-added to the bound.  The standard-reader check applies to both files as for PROVED.
+added to the bound.  FIX5 (audit AUD5 H1): the exact discrepancy between OUR exact reading and the Qiskit (float) reading of each file (`reader_discrepancy` in the report, from `qoptct.stdgate`, a strict upper bound of the operator norm) is added too, for the reference and for the output. `PROVED (exact)` is therefore given only when this discrepancy is exactly 0 (e.g. circuits made of h, x, cx, s, t ...; a float such as `rz(pi/4)` is never exactly pi/4 for Qiskit, so it gives `PROVED-WITHIN-EPS` with a bound of about 1e-16); if the bound including it exceeds eps the answer is NOT PROVED. If the Qiskit reading has a different gate structure and only the matrix comparison (tolerance 1e-9) could confirm it, there is no rigorous bound and the answer is NOT PROVED. The standard-reader check applies to both files as for PROVED.
 
 For `rot check` there is a second way to the same status: the Pauli-frame normal form (`qoptct.rot.pauliframe`; every circuit
 is written exactly as a Clifford times a product of Pauli rotations) proves that both circuits have the same Clifford and the
 same Pauli rotations in the same order, and the differences of the rotation angles are bounded rigorously and added to the bound.
 This handles foreign outputs whose H / CX skeleton was rewritten (Qiskit O3 on amplitude estimation).  `rot synth` uses only
-exact twins.  Measured on the 21 numeric MQT Bench circuits of R1 (5 and 8 qubits): Qiskit O3 outputs 13 PROVED, 8
-PROVED-WITHIN-EPS at eps = 1e-14; `rot synth` 21/21 at eps = 1e-6 and 1e-10.
+exact twins.  Measured on the 21 numeric MQT Bench circuits of R1 (5 and 8 qubits): see `work/FIX5/REPORT_FIX5_RU.md` (after FIX5 the numbers differ from the first measurement because of the reading discrepancy).
 
 What it does **not** mean: not "exactly equal" (that is PROVED; a bound of 0 gives PROVED); not a statement about the global
 phase; not about noise or hardware.  The floats that choose the twin (`rot check`: each float of OUT is matched to the nearest

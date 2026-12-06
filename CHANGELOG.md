@@ -4,10 +4,22 @@ Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.
 
 ## 0.11.0.dev0 — unreleased
 
+### Changed (FIX5, after audit AUD5)
+* **`rot check` / `rot synth` / `verify_synth`: the difference between our exact reading and Qiskit's float reading of the input and of the
+  output is added to the rigorous bound** (`reader_discrepancy` in every `rot fold|check|synth`, `dyadic prove`, `prove` report). Before, a
+  circuit could get `PROVED (exact)` while the Qiskit reading was 1.7e-11 away at eps 1e-12 (`h; rz(pi*100000)` against `h`).
+  `PROVED (exact)` only at discrepancy 0, otherwise `PROVED-WITHIN-EPS` if the bound including the discrepancy is <= eps, else `NOT_PROVED`.
+  `qoptct.stdgate.check` returns `discrepancy` (exact Fraction or None).
+* **Hardware mode: `proved-qcec` is renamed `checked-qcec`** and is no longer a proof (QCEC has a tolerance of about 1e-8). `--require-proof`
+  accepts only exact `proved-*` labels (none exists for hardware circuits); the new flag `--require-qcec` accepts `checked-qcec`.
+  QCEC "not equivalent" with a passing numerical check is now `unverified` (it was `checked-numeric`).
+* `checked-numeric` is stricter: 1 - |<a|b>| <= 1e-12 on 4 random states (was |abs - 1| <= 1e-6 on 2; single precision above 24 qubits is gone;
+  the limit is 24 used qubits instead of 26).
+
 ### Added
 * **Hardware mode (`qoptct hw`): formal check of the result.** `qoptct.hw.formal.verify_formal`: QCEC equivalence with the qubit layout and
   the output permutation (ancillas start and end in |0>) up to 12 used qubits; ECR/CZ/SX/RZ are rewritten exactly to {u, cx, swap} first
-  (QCEC does not know ECR). Label `HwResult.verification`: `proved-qcec` | `checked-numeric` | `unverified`. QCEC's `not_equivalent` is
+  (QCEC does not know ECR). Label `HwResult.verification`: `checked-qcec` (was `proved-qcec` before FIX5) | `checked-numeric` | `unverified`. QCEC's `not_equivalent` is
   cross-checked numerically (a false answer was seen on a 4000-gate random circuit) and is then never called a proof.
 * **Fast mode is the default** (`mode="fast"`): reproducible work budget (3 Qiskit seeds, router 4 model seconds per variant, logical step in
   its fast mode), `--deep` for the old wall-clock budgets; `HwResult.reproducible`.
