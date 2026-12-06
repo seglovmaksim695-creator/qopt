@@ -219,7 +219,7 @@ def test_verify_detects_errors(hh):
 # ---- portfolio ------------------------------------------------------------------------------------------------
 def test_compile_hw_synthetic(hh):
     qc = B.qaoa(B._graph("full", 5), 5, 1)
-    r = compile_hw(qc, hh, seeds=(0, 1), trials=30)
+    r = compile_hw(qc, hh, seeds=(0, 1), trials=30, verify_all=True)
     assert r.verified is True and valid_for(r.circuit, hh)
     assert {"qiskit", "hw"} <= set(r.best)
     assert r.metrics["fid"] >= r.best["qiskit"].metrics["fid"]
@@ -233,7 +233,7 @@ def test_compile_hw_uses_qopt_logical(hh):
     """A Toffoli circuit: the proven logical CX/T optimization enters as its own candidates."""
     qc = QuantumCircuit(5)
     qc.ccx(0, 1, 4); qc.ccx(2, 4, 3); qc.ccx(0, 1, 4)
-    r = compile_hw(qc, hh, seeds=(0,), trials=20, qopt_seconds=30)
+    r = compile_hw(qc, hh, seeds=(0,), trials=20, qopt_seconds=30, verify_all=True)
     assert r.verified is True
     assert "qopt+qiskit" in r.best and r.best["qopt+qiskit"].verified is True
     assert r.best["qopt+qiskit"].metrics["twoq"] < r.best["qiskit"].metrics["twoq"]
@@ -251,7 +251,7 @@ def test_compile_hw_fake_torino_tiny():
     dev = Device("fake_torino")
     assert dev.n == 133 and dev.twoq == "cz" and dev.bad_qubits
     for b in B.suite("tiny"):
-        r = compile_hw(b.circuit, dev, seeds=(0, 1), trials=40, qopt_seconds=30)
+        r = compile_hw(b.circuit, dev, seeds=(0, 1), trials=40, qopt_seconds=30, verify_all=True)
         assert r.verified is True, b.name
         assert valid_for(r.circuit, dev)
         assert not (set(r.init_map) | set(r.final_map)) & dev.bad_qubits
@@ -263,7 +263,7 @@ def test_ecr_backend():
     dev = Device("fake_sherbrooke")
     assert dev.twoq == "ecr"
     qc = B.heisenberg(B._graph("ring", 6), 6, 1)
-    r = compile_hw(qc, dev, seeds=(0,), trials=30, strategies=["qiskit", "hw"])
+    r = compile_hw(qc, dev, seeds=(0,), trials=30, strategies=["qiskit", "hw"], verify_all=True)
     for c in r.best.values():
         assert valid_for(c.circuit, dev) and c.verified is True
         assert set(c.metrics["twoq_names"]) == {"ecr"}

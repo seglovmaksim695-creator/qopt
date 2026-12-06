@@ -21,9 +21,22 @@ from qiskit import QuantumCircuit, transpile
 from .device import Device
 from .metrics import analyze
 from .check import verify_compiled, maps_from_transpiled
+from .formal import verify_formal, is_proof
 from . import router as R
 
 _PM = {}
+
+# Work budget of the fast mode: the router search is counted in model seconds (TRIAL_UNIT per routed node and
+# routing pass), not by the clock, so the same input gives the same circuit whatever the load of the machine.
+# WALL_HITS collects the emergency wall-clock stops that fired in this run (then the result is not reproducible).
+TRIAL_UNIT = 4.0e-5       # model seconds per node and routing pass (calibrated in work/HW2/calib_unit.py)
+MIN_TRIALS = 12
+WORK_CAP_FACTOR = 6.0
+WALL_SLACK = 5.0          # seconds added to the emergency wall cap
+FAST_ROUTE_WORK = 3.0     # model seconds of router search per logical variant in fast mode
+FAST_QOPT_WORK = 3.0      # work seconds of the logical qoptct step in fast mode
+FAST_SEEDS = 3
+WALL_HITS = []
 
 
 def _stages(dev):
@@ -116,7 +129,7 @@ def cleanup(qc):
         return qc
 
 
-def qopt_logical(qc, seconds=60.0, cxpass=False):
+def qopt_logical(qc, seconds=60.0, cxpass=False, fast_sec=None):
     """qoptct's proven CX/T optimization of the Clifford+T parts of a logical circuit (QoptPass), limited to about
     ``seconds`` (the searches stop there and return the best proven result so far; a hard stop follows at twice the
     time).  Returns (circuit, info); the circuit is the input itself when nothing was improved."""
@@ -124,7 +137,7 @@ def qopt_logical(qc, seconds=60.0, cxpass=False):
     import qoptct
     from qoptct import qopt_core
     from qoptct.qiskit_qopt import QoptPass
-    p = QoptPass(cxpass=cxpass)
+    p = QoptPass(cxpass=cxpass, fast_sec=fast_sec)
     old = qopt_core._END
     qopt_core._END = time.time() + seconds
     try:
@@ -206,7 +219,10 @@ def relocate(circ, init_map, final_map, dev, max_maps=3000, seconds=5.0, rerank=
         if s < bs - 1e-12:
             best, bs = m, s
         cnt += 1
-        if cnt >= max_maps or time.time() - t0 > seconds:
+        if cnt >= max_maps:
+            break
+        if time.time() - t0 > seconds:
+            WALL_HITS.append("relocate")  # emergency stop: the run is no longer reproducible
             break
     if rerank and pool:
         # exact re-ranking (idle decoherence and readout included) of the best few mappings by the cheap score
@@ -243,6 +259,7 @@ class Cand:
     seconds: float = 0.0
     verified: object = None
     note: str = ""
+    verification: str = None
 
 
 @dataclass
@@ -256,6 +273,10 @@ class HwResult:
     candidates: list = field(default_factory=list)
     best: dict = field(default_factory=dict)   # best candidate per strategy
     logical: QuantumCircuit = None
+    verification: str = None   # proved-qcec | checked-numeric | unverified
+    reproducible: bool = False  # fast mode without an emergency wall-clock stop
+    mode: str = "fast"
+    refuted: list = field(default_factory=list)  # strategies whose best candidate failed the check (dropped)
 
     @property
     def table(self):
@@ -264,7 +285,7 @@ class HwResult:
             m = c.metrics
             rows.append({"strategy": c.name, "twoq": m["twoq"], "depth": m["depth"], "depth2q": m["depth2q"],
                          "fid": m["fid"], "esp": m["esp"], "duration_us": m["duration_us"],
-                         "verified": c.verified, "seconds": round(c.seconds, 2), "note": c.note})
+                         "verified": c.verified, "verification": c.verification, "seconds": round(c.seconds, 2), "note": c.note})
         return rows
 
 
@@ -297,7 +318,7 @@ LAYOUTS = (("greedy", 2), ("greedy", 1), ("line", 0), ("chain", 0), ("chain", 1)
 
 
 def route_hw(qc, dev, layouts=(), seconds=20.0, trials=None, seed=0, top=6, name="hw", variants=None, noise=True,
-             do_relocate=True, objective="fid", log=None):
+             do_relocate=True, objective="fid", log=None, work=None):
     """Candidates of the qoptct router for the logical circuit ``qc`` (any gates; flattened here).
 
     The search is a small bandit over (router variant, initial-layout kind): every arm is tried once, then most
@@ -338,6 +359,7 @@ def route_hw(qc, dev, layouts=(), seconds=20.0, trials=None, seed=0, top=6, name
                 arms.append([v, "given", ref, None, 0])
     routed = []
     n_tr = 0
+    spent = 0.0
     given_i = 0
     while True:
         if n_tr < len(arms):
@@ -376,9 +398,16 @@ def route_hw(qc, dev, layouts=(), seconds=20.0, trials=None, seed=0, top=6, name
             if log:
                 log(f"router trial failed: {e}")
         n_tr += 1
+        spent += TRIAL_UNIT * len(nodes) * (1 + 2 * ref)
         if trials is not None and n_tr >= trials:
             break
-        if trials is None and time.time() - t_start > seconds and n_tr >= 2:
+        if work is not None:  # reproducible budget: model seconds, not the clock (the wall cap is only an emergency stop)
+            if spent >= work and n_tr >= MIN_TRIALS:
+                break
+            if time.time() - t_start > WORK_CAP_FACTOR * work + WALL_SLACK:
+                WALL_HITS.append("router")
+                break
+        elif trials is None and time.time() - t_start > seconds and n_tr >= 2:
             break
         if n_tr >= 20000:
             break
@@ -414,19 +443,46 @@ def route_hw(qc, dev, layouts=(), seconds=20.0, trials=None, seed=0, top=6, name
     return cands
 
 
-def compile_hw(qc, backend, seeds=(0,), seconds=20.0, trials=None, objective="fid", strategies=None, verify=True,
-               max_verify_qubits=26, qopt=True, qopt_seconds=60.0, alternatives=(), log=None):
+class HwUnverified(ValueError):
+    """No candidate could be verified (e.g. more used qubits than the checker supports) and ``allow_unverified`` is off."""
+
+
+def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fid", strategies=None, verify=True,
+               max_verify_qubits=26, qopt=True, qopt_seconds=None, alternatives=(), log=None, mode="fast",
+               require_proof=False, formal_qubits=12, allow_unverified=False, verify_all=False):
     """Compile the unitary circuit ``qc`` for ``backend`` (name, backend object or :class:`Device`).
 
-    seeds: seeds of the Qiskit O3 reference runs (each is a candidate).  seconds / trials: budget of the router
-    search per logical variant.  strategies: subset of ("qiskit", "qopt+qiskit", "hw", "qopt+hw"); default all
-    (the qopt variants only when the circuit has Clifford+T parts that qoptct improves).
-    alternatives: equivalent logical circuits (same qubit order) to compile as well, e.g. offline qoptct results;
-    they enter as "qopt+qiskit" / "qopt+hw" candidates and are verified against ``qc`` like everything else.
+    mode: ``"fast"`` (default) -- a reproducible work budget (Qiskit O3 for 3 seeds, router search of about
+    ``FAST_ROUTE_WORK`` model seconds per logical variant, qoptct logical step with ``FAST_QOPT_WORK`` work seconds;
+    about 10 s per circuit on an idle machine; the same input gives the same circuit unless an emergency wall-clock cap
+    fires, see ``HwResult.reproducible``); ``"deep"`` -- the old wall-clock budgets (``seconds`` 20 per variant,
+    ``qopt_seconds`` 60, seeds (0,)).  Explicit ``seconds`` / ``trials`` / ``qopt_seconds`` / ``seeds`` always win.
+    strategies: subset of ("qiskit", "qopt+qiskit", "hw", "qopt+hw"); default all (the qopt variants only when the
+    circuit has Clifford+T parts that qoptct improves).
+    alternatives: equivalent logical circuits (same qubit order) to compile as well; they enter as "qopt+qiskit" /
+    "qopt+hw" candidates and are verified against ``qc`` like everything else.
+    Verification (``verify=True``): candidates are checked best-first by :func:`qoptct.hw.formal.verify_formal`
+    (formal QCEC proof with layout and output permutation up to ``formal_qubits`` used qubits, label ``proved-qcec``;
+    otherwise the numerical check, label ``checked-numeric``, up to ``max_verify_qubits``).  Only a verified candidate
+    is returned; a candidate that is REFUTED is dropped.  With ``require_proof`` only ``proved-*`` is accepted.  If
+    nothing is verified :class:`HwUnverified` is raised, or with ``allow_unverified`` the Qiskit reference is returned
+    with ``verification == "unverified"``.
     Returns :class:`HwResult`; ``result.circuit`` is on the physical qubits of the device, the logical qubit i
     starts on ``init_map[i]`` and must be measured on ``final_map[i]``.
     """
     dev = backend if isinstance(backend, Device) else Device(backend)
+    if mode not in ("fast", "deep"):
+        raise ValueError("mode must be 'fast' or 'deep'")
+    fast = mode == "fast"
+    del WALL_HITS[:]
+    work = FAST_ROUTE_WORK if (fast and seconds is None and trials is None) else None
+    if seeds is None:
+        seeds = tuple(range(FAST_SEEDS)) if fast else (0,)
+    if seconds is None:
+        seconds = 20.0
+    use_fast_qopt = fast and qopt_seconds is None
+    if qopt_seconds is None:
+        qopt_seconds = 40.0 if fast else 60.0   # fast: only an emergency cap, the work budget is FAST_QOPT_WORK
     if qc.num_clbits and any(i.operation.name == "measure" for i in qc.data):
         qc = qc.remove_final_measurements(inplace=False)
     strategies = set(strategies or ("qiskit", "qopt+qiskit", "hw", "qopt+hw"))
@@ -436,7 +492,7 @@ def compile_hw(qc, backend, seeds=(0,), seconds=20.0, trials=None, objective="fi
     if qopt and strategies & {"qopt+qiskit", "qopt+hw"}:
         t0 = time.time()
         try:
-            l2, info = qopt_logical(qc, qopt_seconds)
+            l2, info = qopt_logical(qc, qopt_seconds, fast_sec=FAST_QOPT_WORK if use_fast_qopt else None)
             if info.get("replaced") and info.get("cx_after", 0) < info.get("cx_before", 0):
                 alts.append(l2)
                 say(f"qopt logical: CX {info.get('cx_before')} -> {info.get('cx_after')}, T {info.get('t_before')} -> "
@@ -452,7 +508,7 @@ def compile_hw(qc, backend, seeds=(0,), seconds=20.0, trials=None, objective="fi
             c = qiskit_o3(qc, dev, sd)
             cands.append(c); lay.append(c.init_map)
     if "hw" in strategies:
-        cands += route_hw(qc, dev, lay[:2], seconds, trials, seed=s0, objective=objective, log=log)
+        cands += route_hw(qc, dev, lay[:2], seconds, trials, seed=s0, objective=objective, log=log, work=work)
         qs = [c for c in cands if c.name == "qiskit"]
         if qs:  # Qiskit's best result moved to the best-calibrated isomorphic region (exact fidelity re-ranking)
             t1 = time.time()
@@ -472,7 +528,8 @@ def compile_hw(qc, backend, seeds=(0,), seconds=20.0, trials=None, objective="fi
                 c.note += f" alt={k}"
                 cands.append(c); lay.append(c.init_map)
         if "qopt+hw" in strategies:
-            for c in route_hw(alt, dev, lay[:2], seconds, trials, seed=s0, name="qopt+hw", objective=objective, log=log):
+            for c in route_hw(alt, dev, lay[:2], seconds, trials, seed=s0, name="qopt+hw", objective=objective, log=log,
+                              work=work):
                 c.note += f" alt={k}"
                 cands.append(c)
     if not cands:
@@ -481,13 +538,32 @@ def compile_hw(qc, backend, seeds=(0,), seconds=20.0, trials=None, objective="fi
     best = {}
     for c in sorted(cands, key=key):
         best.setdefault(c.name, c)
-    if verify:
-        for c in best.values():
-            c.verified = verify_compiled(qc, c.circuit, c.init_map, c.final_map, max_qubits=max_verify_qubits) \
-                if valid_for(c.circuit, dev) else False
     order = sorted(best.values(), key=key)
-    win = next((c for c in order if c.verified is True), None) if verify else order[0]
-    if win is None:
-        # nothing could be verified (too many qubits): fall back to the reference, flagged as unverified
-        win = next((c for c in order if c.verified is None), order[0])
-    return HwResult(win.circuit, win.init_map, win.final_map, win.metrics, win.name, win.verified, cands, best, qc)
+    refuted = []
+    if not verify:
+        win = order[0]
+        win.verification = "unverified"
+    else:
+        win = None
+        for c in order:  # best first; the first candidate that passes is returned (verify_all: check the others too)
+            if win is not None and not verify_all:
+                break
+            if not valid_for(c.circuit, dev):
+                c.verified, c.verification = False, "refuted"
+            else:
+                c.verified, c.verification = verify_formal(qc, c.circuit, c.init_map, c.final_map,
+                                                           max_qubits=formal_qubits, max_numeric_qubits=max_verify_qubits)
+            if c.verified is False:
+                refuted.append(c.name)
+                say(f"candidate {c.name} REFUTED / invalid for the device: dropped")
+            elif c.verified is True and win is None and (not require_proof or is_proof(c.verification)):
+                win = c
+        if win is None:
+            if not allow_unverified:
+                raise HwUnverified("no candidate could be verified (" + ("proof required; " if require_proof else "")
+                                   + f"used qubits above the checker limit?); refuted: {refuted or 'none'}")
+            win = next((c for c in order if c.name == "qiskit" and c.verified is not False), None) or order[0]
+            win.verification = "unverified"
+    reproducible = fast and work is not None and not WALL_HITS
+    return HwResult(win.circuit, win.init_map, win.final_map, win.metrics, win.name, win.verified, cands, best, qc,
+                    verification=win.verification, reproducible=reproducible, mode=mode, refuted=refuted)

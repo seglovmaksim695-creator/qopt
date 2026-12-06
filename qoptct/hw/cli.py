@@ -52,9 +52,17 @@ def main_hw(argv=None):
                    "fake_sherbrooke (Eagle, ECR), ...; or line:N / ring:N / grid:RxC / heavyhex:D")
     p.add_argument("-o", "--output", help="compiled circuit on the physical qubits: OpenQASM 3 (.qasm) or .qpy")
     p.add_argument("--report", help="JSON report: metrics of every candidate, qubit maps, verification")
-    p.add_argument("--seeds", type=int, default=5, help="number of Qiskit level-3 reference runs (default 5)")
-    p.add_argument("--seconds", type=float, default=20, help="search time of the qoptct router per logical variant (default 20)")
-    p.add_argument("--qopt-seconds", type=float, default=60, help="time for the logical CX/T optimization (default 60)")
+    p.add_argument("--deep", action="store_true", help="slow mode: wall-clock budgets (5 Qiskit seeds, 20 s router search per "
+                   "logical variant, 60 s logical optimization).  Default: the reproducible fast mode (about 10 s per circuit)")
+    p.add_argument("--seeds", type=int, default=None, help="number of Qiskit level-3 reference runs (fast 3, --deep 5)")
+    p.add_argument("--seconds", type=float, default=None, help="wall-clock search time of the router per logical variant "
+                   "(overrides the work budget of the fast mode)")
+    p.add_argument("--qopt-seconds", type=float, default=None, help="wall-clock time for the logical CX/T optimization (overrides the fast budget)")
+    p.add_argument("--require-proof", action="store_true", help="accept only a result with a formal proof (label proved-*; "
+                   "needs <= --formal-qubits used qubits), otherwise exit 3")
+    p.add_argument("--formal-qubits", type=int, default=12, help="largest number of used qubits for the formal QCEC check (default 12)")
+    p.add_argument("--allow-unverified", action="store_true", help="if no candidate can be verified, write the Qiskit result "
+                   "flagged unverified (exit code 2); default: no output")
     p.add_argument("--objective", choices=["fid", "twoq", "depth"], default="fid",
                    help="fid: expected fidelity from calibration (default); twoq: two-qubit gates; depth: two-qubit depth")
     p.add_argument("--strategies", default="qiskit,qopt+qiskit,hw,qopt+hw", help="comma-separated subset")
@@ -87,9 +95,12 @@ def main_hw(argv=None):
         print(f"error: {e}", file=sys.stderr)
         return 3
     try:
-        r = compile_hw(qc, dev, seeds=tuple(range(a.seeds)), seconds=a.seconds, objective=a.objective,
+        r = compile_hw(qc, dev, seeds=tuple(range(a.seeds if a.seeds is not None else 5)) if (a.seeds is not None or a.deep) else None,
+                       seconds=a.seconds if a.seconds is not None else (20.0 if a.deep else None), objective=a.objective,
                        strategies=a.strategies.split(","), verify=not a.no_verify, qopt=not a.no_qopt,
-                       qopt_seconds=a.qopt_seconds, max_verify_qubits=a.max_verify_qubits,
+                       qopt_seconds=a.qopt_seconds if a.qopt_seconds is not None else (60.0 if a.deep else None),
+                       max_verify_qubits=a.max_verify_qubits, mode="deep" if a.deep else "fast",
+                       require_proof=a.require_proof, formal_qubits=a.formal_qubits, allow_unverified=a.allow_unverified,
                        log=lambda s: print(s, file=sys.stderr))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
@@ -99,9 +110,11 @@ def main_hw(argv=None):
     for nm, c in sorted(r.best.items(), key=lambda kv: -kv[1].metrics["fid"]):
         m = c.metrics
         mark = "*" if c.circuit is r.circuit else " "
-        ver = {True: "yes", False: "FAILED", None: "-"}[c.verified]
+        ver = (c.verification or {True: "yes", False: "FAILED", None: "-"}[c.verified]) if c.verified is not None or c.verification else "not checked"
         print(f"{mark}{nm:13s} {m['twoq']:6d} {m['depth2q']:8d} {m['depth']:6d} {m['fid']:12.4f} {m['duration_us']:11.1f}  {ver}")
-    print(f"selected: {r.strategy}; logical qubit i starts on physical init_map[i], is measured on final_map[i]")
+    print(f"selected: {r.strategy}; verification: {r.verification}; mode: {r.mode}"
+          + (" (reproducible)" if r.reproducible else ""))
+    print("logical qubit i starts on physical init_map[i], is measured on final_map[i]")
     print(f"init_map  = {r.init_map}\nfinal_map = {r.final_map}")
     out = with_measurements(r.circuit, r.final_map) if a.measure else r.circuit
     if a.output:
@@ -114,7 +127,8 @@ def main_hw(argv=None):
             with open(a.output, "w") as f:
                 f.write(qasm3.dumps(out))
     if a.report:
-        rep = {"backend": dev.name, "input": a.input, "selected": r.strategy, "verified": r.verified,
+        rep = {"backend": dev.name, "input": a.input, "selected": r.strategy, "verified": r.verified, "verification": r.verification,
+               "mode": r.mode, "reproducible": r.reproducible,
                "init_map": r.init_map, "final_map": r.final_map, "metrics": r.metrics, "candidates": r.table}
         with open(a.report, "w") as f:
             json.dump(rep, f, indent=1)
