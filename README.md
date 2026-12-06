@@ -157,6 +157,35 @@ The prover runs in its own process (`python -m qoptct.verify._worker`), so it ca
 `if __name__ == "__main__":` guard and from the Qiskit plugin. `QoptPass(cxpass=True)` also applies the CX post-pass
 to every optimized run (a post-pass result is used only if it is proven equal again).
 
+### What PROVED means for an OpenQASM file (0.9)
+
+`qoptct prove`, `kprove`, `aprove`, `dyadic prove` and `rot fold` say PROVED only about **the content of the file named on
+the command line, read the way Qiskit reads it** (`qiskit.qasm3` / `qiskit.qasm2`; for angle-free files with conditions such as
+`c[0] ^ c[1] && c[2]`, which Qiskit does not read, the reference parser of the OpenQASM project, `openqasm3`). Each command reads
+the file once; the standard-reading check (`qoptct.stdgate`) and the prover work on exactly that text. A path is always a file,
+whatever characters its name has.
+
+Angles: our reading is exact; Qiskit's is a float. The check accepts the two readings only if the **sum over all angles of the
+circuit** of |our angle − Qiskit's angle| (modulo 2π) is at most 1e-9 rad — one tolerance for the whole circuit, not per gate.
+PROVED therefore means: the circuit Qiskit reads from the file and the proved circuit differ by at most 1e-9 in operator norm
+(up to the global phase, unless the report says the phase was checked too); for circuits without angles they are the same circuit.
+
+The answer is UNKNOWN / NOT PROVED (never PROVED), with the reason, when:
+* an angle expression has a number or an intermediate value above 2^20, a function (sin, cos, sqrt, exp, ...), a division by π
+  or by a parameter, `%`, a non-integer power, or an unknown name;
+* Qiskit cannot read the file (except the angle-free subset above), or reads a different circuit, or the angle differences add
+  up to more than 1e-9 rad;
+* the two readings have a different gate structure and the circuit has measurements, conditions or more than 10 qubits
+  (otherwise the matrices are compared, absolute tolerance 1e-9);
+* `dyadic prove --exact-phase` on OpenQASM 2 or with U / u3 / u2 (their global phase differs between the standard and Qiskit).
+
+A file the command cannot read at all (for example OpenQASM 2 with `qreg` for `kprove`) is an input error, exit code 3.
+
+What is not covered by this check: `qoptct qiskit ...` proves Qiskit objects through its own translation (checked against Qiskit
+`Operator` on small sizes, no OpenQASM text is involved); the readers of the `exact2` and `algebra` engines accept only a stricter
+language than the checked one; `qoptct compose` reads its own strict line format of AND / ERASE gadgets. From Python, a `str` is a
+path; pass text as `qoptct.qsource.QasmText(text)` (`qoptct.verify.prove` / `prove_text` also take text, see their docstrings).
+
 `qoptct kprove CIRCUIT.qasm REF.qc [--clean] [--budget S] [--engine auto|bdd|anf|sample|exact2] [--max-mb MB] [--json]`
 (new in 0.5) is an exact prover for large
 circuits with a *classical* reference (arithmetic, table lookups, S-boxes): the same sum-over-paths with symbolic

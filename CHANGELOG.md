@@ -20,13 +20,46 @@ Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.
   handed to the exact prover (hundreds of times faster than proving against a re-written copy); `QoptPass.last["verification"]`.
 * `save_qc` writes Toffoli (`ccx`) gates.
 
+### False PROVED answers in the published 0.8.0 (found by the audits of 0.9, fixed in 0.9)
+In plain words: in the cases below 0.8.0 answered PROVED (exit code 0) although the file, as Qiskit reads it, is a different
+circuit. All of them need an unusual file: a special way of writing angles, several statements on a header line, or a file
+name with a line break; in the audits such files were written by hand.
+* **H2** — `dyadic prove` read the OpenQASM 3 expression `1/2*pi` as pi/2; in OpenQASM 3 `1/2` of two integers is 0 (Qiskit reads
+  `p(1/2*pi)` as `p(0)`), so a circuit was proved equal to `s` that is not `s`.
+* **H4** — `qoptct prove` skipped a gate written on the same line as `OPENQASM` / `include` / `qubit` / `barrier`: PROVED for a
+  circuit that has one more gate (`x q[1]`).  (The operator precedence of `^` and `&` in conditions was also wrong; that gave no
+  false PROVED in the audit and is fixed as well.)
+* **H5** — `dyadic prove` computed angles such as `(1e20 + pi/4) - 1e20` exactly (pi/4), while every float reader gets 0:
+  PROVED equal to `t`.
+* **H6** — `kprove` with the default engine (and `--engine exact2`) took a file NAME that contains a line break for the circuit
+  text itself; so did `aprove` / `kprove --engine algebra` and `dyadic prove` (`--reference` and `--qft`).  Confirmed on 0.8.0:
+  PROVED, exit code 0, for an EMPTY file whose name spells a CNOT, a Toffoli gadget, `out == x`, or an H gate.  Only paths that
+  contain line breaks were affected (for kprove also starting with `//`); `qoptct prove` was not affected.
+H3 and H7 concern parts that are new in 0.9 (`rot fold`, the standard-reading gate) and were never in a release.
+
 ### Fixed
+* **A path is always a file** (audit AUD3, H6).  `kprove` (engines `exact2` and `algebra`, including the default `auto`), `aprove`
+  and `dyadic prove` took a file NAME that contains a newline for the OpenQASM text itself (e.g. `//dir/\nOPENQASM 3;\n...`, whose first
+  line is a `//` comment), while the standard-reading gate looked at the file's content: PROVED (exit code 0) for a circuit that
+  is not the file.  Now every command reads the file once and gives exactly that text to the gate and to the prover (kprove's
+  engines work on private copies of it).  In Python a `str` / `os.PathLike` is a path; text is passed explicitly as
+  `qoptct.qsource.QasmText(text)` (`exact2.prove_degree2`, `algebra.aprove`, `compose.lift` / `verify_kaliski` / `verify_ecadd`,
+  `dyadic.prove_qasm`; `dyadic.parse_qasm` takes text only).  `qoptct.verify.prove` keeps accepting text as a plain string (the
+  documented interface of the optimizer's modules), but a string that names an existing file is always read as that file;
+  `verify.prove_text` takes explicit text.
+* **One angle tolerance for the whole circuit** (audit AUD3, H7).  The gate compared every angle with 1e-9 rad separately, so the
+  rounding of many gates could add up: 8000 copies of `p(((141543.4163764 + 0.3303083) - 141543.7466847 + 0.25)*pi)` were folded
+  by `rot fold` and PROVED, while Qiskit's reading of the input and the written output differ by 1.6e-7 rad.  Now the SUM of the
+  differences over all angles of the circuit must be <= 1e-9 rad (otherwise UNKNOWN / NOT_PROVED); the matrix comparison (circuits
+  of a different gate structure, <= 10 qubits) no longer has Qiskit's relative tolerance (rtol 1e-5), only an absolute 1e-9.
+* `qoptct kprove` on a file it cannot read (for example OpenQASM 2 with `qreg`) crashed with exit code 1, which means REFUTED; it
+  now answers ERROR with exit code 3 (input error), as `--help` says.
 * **One standard-reading gate for every command that reads OpenQASM text and may say PROVED** (audit AUD2: H3, H4, H5).
   `rot fold`, `dyadic prove`, `prove`, `kprove` and `aprove` pass `qoptct.stdgate`: angle expressions with a number or an
   intermediate value above 2^20, any function (sin, cos, sqrt, ...) or a division by pi are refused; the text is read by Qiskit
   (for angle-free files with conditions Qiskit does not read, `c[0] ^ c[1] && c[2]`, by the openqasm3 reference parser) and
-  compared gate by gate with an ABSOLUTE angle tolerance modulo 2 pi (the difference is computed exactly), or as matrices up to 10
-  qubits.  Otherwise the answer is UNKNOWN / NOT_PROVED with the reason.  Before: a relative tolerance hid `u1(1e20+1000.5)`,
+  compared gate by gate with an ABSOLUTE angle tolerance modulo 2 pi (the difference is computed exactly; since AUD3 H7 above one
+  tolerance for the whole circuit), or as matrices up to 10 qubits.  Otherwise the answer is UNKNOWN / NOT_PROVED with the reason.  Before: a relative tolerance hid `u1(1e20+1000.5)`,
   `p((1e20+pi/4)-1e20)` was proved equal to `t`, `1/pi` and `tan(pi/8)` were read as 0 and -1 by rot, and `qoptct prove` skipped a
   gate written on the same line as `OPENQASM` / `include` / `qubit` / `barrier`.  The verify parser now splits statements at `;` and
   gives `&` precedence over `^` in conditions (OpenQASM 3).  `dyadic --exact-phase` needs OpenQASM 3 without U/u3/u2.
