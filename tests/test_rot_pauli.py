@@ -163,11 +163,11 @@ def test_never_more_cx_than_optimize_and_deterministic():
 def test_cli_writes_input_back_when_not_proved(tmp_path, monkeypatch):
     """If the resynthesis produces a wrong circuit, the frame proof fails and the optimize result is used."""
     import qoptct.rot.paulisynth as ps
-    real = ps.resynth
+    real = ps.pauli_optimize_rounds
 
-    def broken(n, prims, **kw):
+    def broken(n, prims, **kw):                 # a wrong result (an extra H) reaches the proof
         return [('h', 0)] + real(n, prims, **kw)
-    monkeypatch.setattr(ps, 'resynth', broken)
+    monkeypatch.setattr(ps, 'pauli_optimize_rounds', broken)
     out_text, rep = pauli_text(TWO_LOCAL)
     assert rep['stage'] != 'pauli'
     assert 'pauli' not in rep['candidates']
