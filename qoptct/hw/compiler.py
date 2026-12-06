@@ -33,8 +33,9 @@ TRIAL_UNIT = 4.0e-5       # model seconds per node and routing pass (calibrated 
 MIN_TRIALS = 12
 WORK_CAP_FACTOR = 6.0
 WALL_SLACK = 5.0          # seconds added to the emergency wall cap
-FAST_ROUTE_WORK = 3.0     # model seconds of router search per logical variant in fast mode
-FAST_QOPT_WORK = 3.0      # work seconds of the logical qoptct step in fast mode
+FAST_ROUTE_WORK = 4.0     # model seconds of router search per logical variant in fast mode
+FAST_QOPT_WORK = 3.0      # work seconds of the logical qoptct step per run in fast mode
+FAST_QOPT_CAP = 10.0      # emergency wall cap of the whole logical step in fast mode
 FAST_SEEDS = 3
 WALL_HITS = []
 
@@ -482,7 +483,7 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
         seconds = 20.0
     use_fast_qopt = fast and qopt_seconds is None
     if qopt_seconds is None:
-        qopt_seconds = 40.0 if fast else 60.0   # fast: only an emergency cap, the work budget is FAST_QOPT_WORK
+        qopt_seconds = FAST_QOPT_CAP if fast else 60.0   # fast: only an emergency cap, the work budget is FAST_QOPT_WORK
     if qc.num_clbits and any(i.operation.name == "measure" for i in qc.data):
         qc = qc.remove_final_measurements(inplace=False)
     strategies = set(strategies or ("qiskit", "qopt+qiskit", "hw", "qopt+hw"))
@@ -493,6 +494,8 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
         t0 = time.time()
         try:
             l2, info = qopt_logical(qc, qopt_seconds, fast_sec=FAST_QOPT_WORK if use_fast_qopt else None)
+            if use_fast_qopt and time.time() - t0 >= 0.98 * qopt_seconds:
+                WALL_HITS.append("qopt")  # the emergency cap cut the search: not reproducible
             if info.get("replaced") and info.get("cx_after", 0) < info.get("cx_before", 0):
                 alts.append(l2)
                 say(f"qopt logical: CX {info.get('cx_before')} -> {info.get('cx_after')}, T {info.get('t_before')} -> "
