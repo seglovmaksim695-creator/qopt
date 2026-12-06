@@ -34,7 +34,8 @@ def dense_ok(qasm, qc, clean, tmp_path):
 
 def sparse_ok(qasm, qc, clean):
     from qoptct import verify
-    return verify.check_sparse(qasm, qc, clean=clean, trials=3)['ok']
+    from qoptct.qsource import QasmText
+    return verify.check_sparse(QasmText(qasm), qc, clean=clean, trials=3)['ok']
 
 
 def counts(r):
