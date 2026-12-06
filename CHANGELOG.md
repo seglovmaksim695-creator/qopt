@@ -6,7 +6,7 @@ Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.
 
 ### Changed (FIX5, after audit AUD5)
 * **`rot check` / `rot synth` / `verify_synth`: the difference between our exact reading and Qiskit's float reading of the input and of the
-  output is added to the rigorous bound** (`reader_discrepancy` in every `rot fold|check|synth`, `dyadic prove`, `prove` report). Before, a
+  output is added to the rigorous bound** (`reader_discrepancy` in every `rot fold|check|synth` and `dyadic prove` report). Before, a
   circuit could get `PROVED (exact)` while the Qiskit reading was 1.7e-11 away at eps 1e-12 (`h; rz(pi*100000)` against `h`).
   `PROVED (exact)` only at discrepancy 0, otherwise `PROVED-WITHIN-EPS` if the bound including the discrepancy is <= eps, else `NOT_PROVED`.
   `qoptct.stdgate.check` returns `discrepancy` (exact Fraction or None).
