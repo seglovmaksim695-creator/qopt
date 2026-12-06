@@ -1576,7 +1576,13 @@ def _main():
     sp.add_parser("rot", add_help=False, help="arbitrary rotation angles: `qoptct rot fold IN.qasm -o OUT.qasm` merges "
                   "rotations of an OpenQASM 2/3 circuit and proves the result; `rot check A B --eps E` and "
                   "`rot synth IN -o OUT --eps E` give PROVED-WITHIN-EPS (module qoptct.rot; `qoptct rot --help`)")
+    sp.add_parser("check", add_help=False, help="is the output OUT of a foreign compiler (Qiskit, TKET, PyZX) equal to its "
+                  "input IN?  `qoptct check IN.qasm OUT.qasm [--eps E] [--perm P]` answers PROVED / PROVED-WITHIN-EPS / "
+                  "REFUTED (with a counterexample) / UNKNOWN (module qoptct.check; `qoptct check --help`)")
     sp.add_parser("version")
+    if sys.argv[1:2] == ["check"]:
+        from .check.cli import main as check_main
+        sys.exit(check_main(sys.argv[2:]))
     if sys.argv[1:2] == ["rot"]:
         from .rot.cli import main as rot_main
         sys.exit(rot_main(sys.argv[2:]))

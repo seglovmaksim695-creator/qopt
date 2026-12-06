@@ -1,0 +1,61 @@
+# Example only (not published, not tested on GitHub): CI check of a compilation step with `qoptct check`.
+# Copy to .github/workflows/check-compilation.yml of YOUR repository and adapt the paths.
+#
+# What it does: for every circuits/*.qasm it compiles the circuit (here: Qiskit, optimization level 3; replace the
+# step by your own compiler) and runs `qoptct check IN OUT`.
+# Exit codes of `qoptct check`:  0 PROVED / PROVED-WITHIN-EPS   -> job passes
+#                                1 REFUTED (counterexample)      -> job FAILS
+#                                2 UNKNOWN (not proved, no counterexample) -> passes only if ALLOW_UNKNOWN=1 (default: fails)
+#                                3 input / usage error           -> job FAILS
+# If your compiler permutes qubits (Qiskit final_layout, TKET implicit permutation) pass it explicitly: --perm 2,0,1
+name: check-compilation
+on:
+  pull_request:
+  push:
+    branches: [main]
+env:
+  ALLOW_UNKNOWN: "0"          # "1": UNKNOWN does not fail the job (it is still printed and uploaded)
+  EPS: "1e-10"                # allowed distance (operator norm, up to a global phase); PROVED-WITHIN-EPS needs a rigorous bound <= EPS
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install qiskit qoptct        # qoptct: from PyPI once released, or `pip install .` for a checkout of qoptct
+      - name: Compile
+        run: |
+          mkdir -p compiled
+          python - <<'EOF'
+          import glob, os
+          from qiskit import qasm2, transpile
+          for f in sorted(glob.glob("circuits/*.qasm")):
+              qc = qasm2.load(f, include_path=qasm2.LEGACY_INCLUDE_PATH,
+                              custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS)
+              out = transpile(qc, basis_gates=["rz", "sx", "x", "cx"], optimization_level=3, seed_transpiler=0)
+              open(os.path.join("compiled", os.path.basename(f)), "w").write(qasm2.dumps(out))
+          EOF
+      - name: Check every output against its input
+        run: |
+          mkdir -p reports
+          fail=0
+          for f in circuits/*.qasm; do
+            b=$(basename "$f" .qasm)
+            set +e
+            qoptct check "$f" "compiled/$b.qasm" --eps "$EPS" --budget 60 --report "reports/$b.json"
+            rc=$?
+            set -e
+            if [ "$rc" -eq 2 ] && [ "$ALLOW_UNKNOWN" = "1" ]; then rc=0; fi
+            if [ "$rc" -ne 0 ]; then echo "::error file=$f::qoptct check exit code $rc"; fail=1; fi
+          done
+          exit $fail
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qoptct-check-reports
+          path: reports/

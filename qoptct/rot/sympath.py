@@ -186,7 +186,7 @@ def prove_aligned(n, out_prims, ref_prims, budget_sec=60.0, max_terms=400000, ph
 
 
 def prove(n, out_prims, ref_prims, budget_sec=60.0, phase='global', interp=True,
-          miters=(('prop', 'min'), ('h', 'min'), ('prop', 'max'), ('h', 'max'), ('prop', 'rand'))):
+          miters=(('prop', 'min'), ('h', 'min'), ('prop', 'max'), ('h', 'max'), ('prop', 'rand')), skip_aligned=False):
     """OUT == e^{ig} REF (phase='global') or OUT == REF (phase='exact') for every value of every symbol?
     Pipeline: aligned path sums (fast path, same H skeleton) -> interleaved miter (qoptct.rot.miter, several
     schedules / rule orders) -> reduction miter of R1 (orders max, min) -> dyadic instance interpolation
@@ -197,10 +197,13 @@ def prove(n, out_prims, ref_prims, budget_sec=60.0, phase='global', interp=True,
         raise ValueError("phase must be 'global' or 'exact'")
     t0 = time.time()
     end = t0 + budget_sec
-    r = prove_aligned(n, out_prims, ref_prims, budget_sec, phase=phase)
-    if r['verdict'] == 'PROVED':
-        return r
-    tried = [('aligned', r.get('why'))]
+    if skip_aligned:        # V12: the caller has already run (and reported) the aligned check
+        tried = []
+    else:
+        r = prove_aligned(n, out_prims, ref_prims, budget_sec, phase=phase)
+        if r['verdict'] == 'PROVED':
+            return r
+        tried = [('aligned', r.get('why'))]
     from .miter import prove_miter
     attempts = [('m',) + m for m in miters] + [('s', 'max'), ('s', 'min')]
     for k, a in enumerate(attempts):
