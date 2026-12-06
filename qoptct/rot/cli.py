@@ -19,7 +19,7 @@ import time
 from .angle import Ang
 from .circuit import Unsupported
 from .fold import fold
-from .opt import name_gates, optimize_prims
+from .opt import cx_cost, name_gates, optimize_prims
 from .qasm import QasmError, dumps, loads, prims_to_circ
 from .stdcheck import check_text
 from .sympath import prove
@@ -218,8 +218,14 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
         return _fold(n, _cancel(_fold(n, p)))
 
     def xf(n, prims):
-        cur = pauli_optimize_rounds(n, prims, budget=pauli_budget, post=light, final=light)
-        return optimize_prims(n, cur)
+        # two starts: the input itself and the `rot optimize` result (its CX pass may already have merged CX blocks)
+        best = None
+        for start in (prims, optimize_prims(n, prims)):
+            cur = pauli_optimize_rounds(n, start, budget=pauli_budget / 2, post=light, final=light)
+            cur = optimize_prims(n, cur)
+            if best is None or cx_cost(cur) < cx_cost(best):
+                best = cur
+        return best
     o_text, o_rep = optimize_text(text, version_out, budget, exact)
     cands = {}
     if o_text is not None:
