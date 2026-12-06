@@ -73,9 +73,9 @@ def test_resynth_proved_and_equal(seed):
     from qoptct.rot.circuit import to_qiskit
     from qiskit.quantum_info import Operator
     n, prims = prims_of(rand_qasm(4, 30, seed))
-    for oc in (True, False):
-        for order in ('time', 'lex'):
-            out = resynth(n, prims, optimize_count=oc, order=order)
+    for oc, order, split in ((True, 'time', True), (False, 'lex', True), (True, 'time', False), (False, 'lex', False)):
+        if True:
+            out = resynth(n, prims, optimize_count=oc, order=order, split=split)
             assert frame_prover(n, out, prims)['verdict'] == 'PROVED'
             A, B = Operator(to_qiskit(n, prims)).data, Operator(to_qiskit(n, out)).data
             assert same_up_to_phase(A, B)
@@ -108,7 +108,7 @@ def test_frame_tableau_roundtrip():
 @pytest.mark.parametrize('seed', range(6))
 def test_canaries_never_proved(seed):
     n, prims = prims_of(rand_qasm(4, 30, 100 + seed))
-    out = resynth(n, prims)
+    out = resynth(n, prims, split=bool(seed % 2))
     assert frame_prover(n, out, prims)['verdict'] == 'PROVED'
     # 1. a Clifford gate of the fix-up removed
     idx = [i for i, p in enumerate(out) if p[0] in ('h', 'cx')]

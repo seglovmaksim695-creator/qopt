@@ -25,13 +25,41 @@ class SynthFailed(RuntimeError):
     pass
 
 
-def network(n, prims):
-    """-> (Frame F, [(P, theta)]) : U = e^{ig} C R_m ... R_1 (rotations in time order), or raise SynthFailed."""
+def network(n, prims, split=True):
+    """-> (Frame F, [(P, theta)]) : U = e^{ig} C R_m ... R_1 (rotations in time order), or raise SynthFailed.
+    split=True: the canonical normal form (every angle theta = k pi/4 + rest, the Clifford part moved into C).
+    split=False: only rotations whose angle is exactly a multiple of pi/4 (h, s, sdg, sx, ... from the gate
+    expansions) are moved into C; other angles are kept whole (fewer Clifford conjugations -> lower Pauli weights).
+    Both are exact rewritings of the same operator; the proof of the final circuit does not depend on the choice."""
+    from .pauliframe import _positive, commute, conj_rot
     F, rots = frame_of(n, prims)
-    rots, _ = _canon(F, rots)
-    if rots is None:
-        raise SynthFailed('normal form not reached')
-    return F, rots
+    if split:
+        rots, _ = _canon(F, rots)
+        if rots is None:
+            raise SynthFailed('normal form not reached')
+        return F, rots
+    rots = list(rots)
+    out = []
+    i = 0
+    while i < len(rots):
+        P, th = rots[i]
+        if th.only_pi() and (th.pi_coef() * 4).denominator == 1:
+            k = int(th.pi_coef() * 4) % 4
+            f = (lambda Q, P=P, k=k: conj_rot(Q, P, k))
+            rots[i + 1:] = [_positive(f(Q), u) for Q, u in rots[i + 1:]]
+            F.post(f)
+        elif th.c:
+            for j in range(len(out) - 1, -1, -1):           # merge with an equal Pauli across commuting ones
+                if out[j][0] == P:
+                    out[j] = (P, out[j][1] + th)
+                    break
+                if not commute(out[j][0], P):
+                    out.append((P, th))
+                    break
+            else:
+                out.append((P, th))
+        i += 1
+    return F, [r for r in out if r[1].c]
 
 
 def _label(n, P):
@@ -96,14 +124,14 @@ def _gates_to_prims(qc, exact=None):
     return out
 
 
-def resynth(n, prims, optimize_count=True, order='time'):
+def resynth(n, prims, optimize_count=True, order='time', split=True):
     """-> prims of D V (see module doc).  order: 'time' (rotations as the normal form lists them) or 'lex' (the
     canonical linear extension); both are orders of the same commutation trace.  Raises SynthFailed."""
     from qiskit import QuantumCircuit
     from qiskit.quantum_info import Clifford
     from qiskit.synthesis import synth_pauli_network_rustiq
     from .pauliframe import _lex
-    F, rots = network(n, prims)
+    F, rots = network(n, prims, split)
     if order == 'lex':
         rots = _lex(rots)
     m = len(rots)
@@ -147,16 +175,17 @@ def best_resynth(n, prims, post=None):
     from .opt import cx_cost
     best, log = None, []
     for oc in (True, False):
-        for order in ('time', 'lex'):
+        for split in (True, False):
+            order = 'time'
             try:
-                cand = resynth(n, prims, optimize_count=oc, order=order)
+                cand = resynth(n, prims, optimize_count=oc, order=order, split=split)
                 if post is not None:
                     cand = post(n, cand)
             except SynthFailed as e:
-                log.append(((oc, order), 'failed: %s' % e))
+                log.append(((oc, split), 'failed: %s' % e))
                 continue
             c = cx_cost(cand)
-            log.append(((oc, order), c))
+            log.append(((oc, split), c))
             if best is None or c < cx_cost(best):
                 best = cand
     if best is None:
