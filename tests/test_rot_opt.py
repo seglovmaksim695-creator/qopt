@@ -149,7 +149,7 @@ def test_plugin_keeps_parameters_and_proves():
     p = QoptRotPass()
     out = PassManager([p]).run(qc)
     assert {x.name for x in out.parameters} == {'a', 'b'}
-    assert p.last['verification'] in ('proved-exact', 'proved-eps') and p.last['replaced'] == 1
+    assert p.last['verification'] in ('proved-exact', 'proved-within-eps') and p.last['replaced'] == 1
     assert p.last['cx_after'] < p.last['cx_before']
     for bind in ({'a': 0.37, 'b': -1.2}, {'a': 2.0, 'b': 0.1}):
         assert equal_up_to_phase(qc, out, bind)

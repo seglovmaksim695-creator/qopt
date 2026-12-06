@@ -348,26 +348,35 @@ class QoptRotPass(TransformationPass):
     gates, barriers) are read with EXACT angles (a Parameter stays a symbol), optimized (phase folding, Clifford
     angles cleaned, inverse neighbours cancelled, CX pass) and replaced ONLY if
 
-    * the circuit that is really returned (read back from the new Qiskit objects) is PROVED equal to the old run for every
-      value of every Parameter (qoptct.rot.sympath.prove: aligned path sums / interleaved miter / interpolation);
+    * the circuit that is really returned (read back from the new Qiskit objects, every float read as the exact double)
+      is PROVED equal to the old run for every value of every Parameter, up to a RIGOROUS bound eps (qoptct.rot.epsilon:
+      exact twin proved by qoptct.rot.sympath / pauliframe + interval bound of the float angles + the cost of reading
+      floats near pi*p/2^k as exact multiples).  Label ``proved-exact`` only when that bound is 0, else
+      ``proved-within-eps`` with the number in ``last["epsilon"]`` (sum over all replaced runs; every run is replaced only
+      while the running sum stays <= ``max_eps``, default 1e-12).  No rigorous bound (e.g. a Parameter coefficient that is
+      not exactly representable) -> not proved -> the run is left alone;
       with ``require_proof=False`` a run that is only checked numerically (Operator on random parameter values, at most
       10 qubits) is replaced too and labelled ``checked-numeric``,
     * it is strictly cheaper by (CX, non-Clifford rotations, size).
 
     Parameters are kept as Parameters of the same names.  Floats within 32 ulp of a multiple of pi/2^k are read as that
-    exact multiple (``last["input_snapped"]`` counts them; the proof is about the snapped reading).
+    exact multiple (``last["input_snapped"]`` counts them; the cost of that reading is part of eps).
 
     Args:
         fast: work budget per run (default True): CX pass work 5e6 units, proof 10 s.  False: 5e7 units, proof 60 s.
-        require_proof: default True.
+        require_proof: default True (proved-exact / proved-within-eps only).
+        max_eps: largest accepted total bound (decimal text or number; default 1e-12).
         cx: run the CX pass (default True).
         max_gates: runs longer than this are left alone (default 200000).
     After ``run``: ``last`` with runs, replaced, verified, verification (weakest label among replaced runs, None if
     nothing replaced), up_to_global_phase, cx_before/cx_after, arbitrary_before/arbitrary_after, t_before/t_after, input_snapped.
     """
 
-    def __init__(self, fast=True, require_proof=True, cx=True, max_gates=200000, proof_sec=None, work=None):
+    def __init__(self, fast=True, require_proof=True, cx=True, max_gates=200000, proof_sec=None, work=None,
+                 max_eps="1e-12"):
         super().__init__()
+        from .rot.epsilon import to_fraction
+        self.max_eps = to_fraction(max_eps)
         self.fast = bool(fast)
         self.require_proof = require_proof
         self.cx = cx
@@ -388,9 +397,12 @@ class QoptRotPass(TransformationPass):
         return nm in GATES
 
     def run(self, dag):
+        from fractions import Fraction
+        from .rot.epsilon import upper_float
         qc = dag_to_circuit(dag)
         stats = {"runs": 0, "replaced": 0, "labels": [], "cx_before": 0, "cx_after": 0, "arbitrary_before": 0,
-                 "arbitrary_after": 0, "t_before": 0, "t_after": 0, "input_snapped": 0, "unknown": 0, "skipped_runs": 0}
+                 "arbitrary_after": 0, "t_before": 0, "t_after": 0, "input_snapped": 0, "unknown": 0, "skipped_runs": 0,
+                 "_eps": Fraction(0), "eps_runs": []}
         runs, cur = [], []
         for ins in qc.data:
             if self._ok(ins):
@@ -430,6 +442,8 @@ class QoptRotPass(TransformationPass):
         for lab in stats.pop("labels"):
             weakest = lab if weakest is None else qoptct._weaker(weakest, lab)
         stats["verification"] = weakest
+        stats["epsilon"] = upper_float(stats.pop("_eps"))     # rigorous total bound (operator norm, up to global phase)
+        stats["max_eps"] = upper_float(self.max_eps)
         self.last = stats
         if not stats["replaced"]:
             return dag
@@ -463,26 +477,44 @@ class QoptRotPass(TransformationPass):
         oc.gates = name_gates(oc.gates)
         syms = {p.name: p for p in qc.parameters}
         new = to_qiskit_circ(oc, symbols=syms)
-        # PROOF in two steps.  (1) exact: the circuit written by the optimizer (exact angles) is PROVED equal to the old
-        # run for every value of every Parameter.  (2) bridge: the Qiskit circuit that is really returned is read back
-        # and compared with (1) primitive by primitive: identical (-> proved-exact) or every angle equal up to float
-        # rounding, absolute 1e-10 mod 2 pi, every parameter coefficient equal up to 1e-10 (-> proved-eps).
+        # PROOF (M4: strict).  (1) exact twin: the circuit written by the optimizer with EXACT angles is PROVED equal to
+        # the old run (as the optimizer read it, floats near pi*p/2^k snapped) for every value of every Parameter.
+        # (2) rigorous bound (qoptct.rot.epsilon): input reading cost (snapped vs exact doubles) + distance between the
+        # Qiskit circuit that is really returned (read back, exact doubles) and the exact twin.  Parameter coefficients
+        # must agree exactly (otherwise no bound).  proved-exact only when the total bound is 0, otherwise
+        # proved-within-eps with the number eps; accepted only while the running total over all runs stays <= max_eps.
+        from fractions import Fraction
+        from .rot.epsilon import (TwinMismatch, add_proof_bound, bound_pairs, prove_twin, strip_gph, upper_float)
         _, wprims = oc.prims()
-        back = from_qiskit_circ(new, snap=True)
-        _, prims2 = back.prims()
-        r = prove(n, wprims, prims, self.proof_sec)
-        br = _bridge(wprims, prims2) if r["verdict"] == "PROVED" else (False, False, None)
-        if r["verdict"] == "PROVED" and br[0]:
-            label = "proved-exact" if br[1] else "proved-eps"
-            gz = r.get("global_phase_zero") is True and br[1]
-            stats["max_angle_dev"] = max(stats.get("max_angle_dev", 0.0), br[2])
+        eps_run, r = None, {"verdict": "UNKNOWN"}
+        try:
+            ref_x = from_qiskit_circ(sub, snap=False)
+            real = from_qiskit_circ(new, snap=False)
+            _, p_ref_x = ref_x.prims()
+            _, p_real = real.prims()
+            b_ref, _ = bound_pairs(strip_gph(p_ref_x), strip_gph(prims))
+            b_out, _ = bound_pairs(strip_gph(p_real), strip_gph(wprims))
+            r = prove_twin(n, wprims, prims, self.proof_sec)
+            verdict, eps_run = add_proof_bound(r, b_ref + b_out)
+            if verdict != "PROVED":
+                eps_run = None
+        except TwinMismatch:
+            stats["bridge_failed"] = stats.get("bridge_failed", 0) + 1
+            eps_run = None
+        if eps_run is not None:
+            if stats["_eps"] + eps_run > self.max_eps:
+                stats["eps_refused"] = stats.get("eps_refused", 0) + 1
+                eps_run = None
+        if eps_run is not None:
+            label = "proved-exact" if eps_run == 0 else "proved-within-eps"
+            gz = r.get("global_phase_zero") is True and eps_run == 0 and r.get("verdict") == "PROVED"
+            stats["_eps"] += eps_run
+            stats["eps_runs"].append(upper_float(eps_run))
         elif not self.require_proof and n <= PHASE_MAX_QUBITS and self._numeric_equal(sub, new):
             label, gz = "checked-numeric", False
         else:
             if r["verdict"] != "PROVED":
                 stats["unknown"] += 1
-            else:
-                stats["bridge_failed"] = stats.get("bridge_failed", 0) + 1
             return None
         stats["labels"].append(label)
         stats["replaced"] += 1
@@ -507,39 +539,3 @@ class QoptRotPass(TransformationPass):
                 return False
         return True
 
-
-def _bridge(p1, p2, tol=1e-10):
-    """-> (close, identical, max deviation).  Primitive lists of equal structure whose angles agree up to float rounding."""
-    import math
-    if len(p1) != len(p2):
-        return False, False, None
-    ident, dev = True, 0.0
-    for a, b in zip(p1, p2):
-        if a[0] != b[0]:
-            return False, False, None
-        if a[0] == "gph" or a[0] == "ph":
-            if a[0] == "ph" and tuple(a[1]) != tuple(b[1]):
-                return False, False, None
-            A, B = a[-1], b[-1]
-            if A == B:
-                continue
-            ident = False
-            keys = set(A.c) | set(B.c)
-            const = 0.0
-            for k in keys:
-                d = float(A.c.get(k, 0)) - float(B.c.get(k, 0))
-                if k == "pi":
-                    const += d * math.pi
-                elif k == "rad":
-                    const += d
-                else:
-                    if abs(d) > tol:
-                        return False, False, None
-            const = abs(const) % (2 * math.pi)
-            const = min(const, 2 * math.pi - const)
-            if const > tol:
-                return False, False, None
-            dev = max(dev, const)
-        elif a != b:
-            return False, False, None
-    return True, ident, dev
