@@ -567,7 +567,7 @@ _CALL = re.compile(r'^(?P<mods>(?:\s*(?:ctrl|negctrl|inv|pow)\s*(?:\(\s*[^)]*\))
                    r'(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*(?:\((?P<par>.*)\))?\s*(?P<args>[^()]*)$', re.S)
 
 
-def parse_qasm(text):
+def parse_qasm(text, std_check=True):
     """OpenQASM 2.0 / 3 subset (text or a path ending in .qasm) -> DCircuit.  Supported: qreg/qubit declarations
     (registers are concatenated in order), gate calls with angle expressions, `gate` definitions (expanded), gphase,
     the modifiers ctrl / ctrl(k) / negctrl on x, z and phase gates; barrier, creg/bit and include are ignored.
@@ -620,7 +620,34 @@ def parse_qasm(text):
         c.add(nm, qs, *[Pi(x.numerator, x.denominator) for x in r])
     for r in gph:
         c.gphase = _mod2(c.gphase + r)
+    c.qasm_version = version
+    c.std_check = None
+    if std_check:
+        # FIX2 (audit AUD2 H5): the proof is about OUR reading; it must be the circuit a standard reader sees.
+        # The shared gate qoptct.stdgate refuses risky angle expressions (numbers > 2^20, functions, division by pi),
+        # reads the text with Qiskit and compares gate by gate (absolute angle tolerance) or by matrix.
+        from ..stdgate import check, from_dyadic
+        res = check(text, lambda: from_dyadic(c))
+        c.std_check = res
+        if not res['agree']:
+            raise Unsupported('the standard reader (Qiskit) does not confirm our reading: %s' % res['why'])
     return c
+
+
+def exact_phase_problem(c):
+    """FIX2: why the global phase of a circuit read from OpenQASM text cannot be claimed exactly (None: it can).
+    Only OpenQASM 3 defines the global phase (gphase); U / u3 / u2 have a different global phase in stdgates.inc than
+    in Qiskit (FIX1 D4); and the standard reader must agree on the phase."""
+    res = getattr(c, 'std_check', None)
+    if getattr(c, 'qasm_version', None) is None:
+        return None                     # built in Python or from .qc, not read from text
+    if c.qasm_version < 3:
+        return 'OpenQASM 2 does not define the global phase'
+    if any(nm in ('u', 'u3', 'u2') for nm, _, _ in c.ops):
+        return 'U / u3 / u2: the global phase differs between stdgates.inc and Qiskit'
+    if not res or not res.get('phase_agree'):
+        return 'the standard reader does not confirm the global phase'
+    return None
 
 
 def _qarg(a, regs, qmap):

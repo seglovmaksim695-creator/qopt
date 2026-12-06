@@ -166,7 +166,11 @@ def from_sympy(e, snap=True, rec=None):
         try:
             return _num(e, snap, rec)
         except ValueError:
-            pass
+            # FIX2 (AUD2 H3): a constant that is not rational + rational*pi (1/pi, sin(pi/4), tan(pi/8), sqrt(pi))
+            # is refused; sympy.Poly would take 1/pi or sqrt(2) as a variable and keep only the constant term.
+            from .circuit import Unsupported
+            raise Unsupported('angle constant %s is not a rational multiple of pi plus a rational number' % e) \
+                from None
     syms = sorted(e.free_symbols, key=str)
     try:
         poly = sympy.Poly(e, *syms)

@@ -56,8 +56,9 @@ def _detail_of(r):
     return '; '.join(parts)
 
 
-def prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0, use_qcec=True, max_width=22):
+def prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0, use_qcec=True, max_width=22, std_gate=True):
     """Exact equivalence check of a qoptct OpenQASM 3 circuit (text or path) against a .qc reference.
+    std_gate (default True): the text must be read the same way by a standard reader (qoptct.stdgate), else UNKNOWN.
     budget_sec: wall-clock limit for the whole call (None = no limit, runs in-process). The prover runs in a separate
     Python process that is killed at the limit. max_width bounds the trace-miter tables (2^w * 32 bytes each;
     22 -> 128 MB). Never raises: bad input, time-outs and internal errors give UNKNOWN, never PROVED."""
@@ -72,6 +73,16 @@ def prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0, use_qcec=Tru
             except (ValueError, KeyError, OSError) as e:
                 out.update(method='parse', detail='cannot parse: %s' % e)
                 return out
+            if std_gate:
+                # FIX2 (AUD2 H4): PROVED only for the circuit a standard reader sees in this text (qoptct.stdgate:
+                # Qiskit, or the OpenQASM reference parser for conditions Qiskit does not read).
+                from ..stdgate import check, from_verify
+                sg = check(txt, lambda: from_verify(N, nb, ops), angle_free_fallback=True)
+                out['standard_reader'] = {k: sg[k] for k in ('agree', 'method', 'reader', 'why')}
+                if not sg['agree']:
+                    out.update(method='standard-reader',
+                               detail='our reading is not confirmed by a standard reader: %s' % sg['why'])
+                    return out
             n = len(names)
             unitary = is_unitary_program(ops) and N == n
             qc_ok = use_qcec and unitary and qcec_available()

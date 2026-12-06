@@ -74,25 +74,26 @@ def cond_poly(s, cvar):
         pos[0] += 1
         return tok
 
+    # precedence of OpenQASM 3 (as in C): `&` binds tighter than `^`, which binds tighter than `&&` (FIX2, AUD2 H4)
     def E():
-        P = A()
-        while peek() == '&&':
-            eat()
-            P = pmul(P, A())
-        return P
-
-    def A():
         P = X()
-        while peek() == '&':
+        while peek() == '&&':
             eat()
             P = pmul(P, X())
         return P
 
     def X():
-        P = B()
+        P = A()
         while peek() == '^':
             eat()
-            P = P ^ B()
+            P = P ^ A()
+        return P
+
+    def A():
+        P = B()
+        while peek() == '&':
+            eat()
+            P = pmul(P, B())
         return P
 
     def B():
@@ -194,40 +195,72 @@ _STMT_GATE = re.compile(r'[a-z][a-z0-9_]*\s+q\[\d+\](\s*,\s*q\[\d+\])*')
 def parse_qasm_text(txt):
     """-> (N qubits, number of classical bits, ops).
     ops: ('G', name, qubits) | ('M', qubit, bit) | ('IF', condition string, [(name, qubits), ...])."""
-    m = re.search(r'qubit\[(\d+)\]', txt)
-    if not m:
-        raise ValueError('no qubit register')
-    N = int(m.group(1))
-    mb = re.search(r'(?<!qu)bit\[(\d+)\]', txt)
-    nb = int(mb.group(1)) if mb else 0
-    ops = []
-    for L in txt.splitlines():
-        L = L.split('//')[0].strip()
-        if not L or L.startswith(('OPENQASM', 'include', 'qubit', 'bit', 'barrier')):
+    N, nb, ops = None, 0, []
+    # FIX2 (AUD2 H4): statements are split at `;` (an `if (...) {...}` block is one statement), never by lines, so a
+    # gate on the same line as a header or a barrier is read, not skipped; header statements must match exactly.
+    for g in _statements(txt):
+        if re.fullmatch(r'OPENQASM\s+[\d.]+|include\s+"[^"]*"', g):
             continue
-        sp = split_if(L)
+        mq = re.fullmatch(r'qubit\s*\[\s*(\d+)\s*\]\s*q', g)
+        if mq:
+            if N is not None:
+                raise ValueError('more than one qubit register')
+            N = int(mq.group(1))
+            continue
+        mbit = re.fullmatch(r'bit\s*\[\s*(\d+)\s*\]\s*c', g)
+        if mbit:
+            if nb:
+                raise ValueError('more than one bit register')
+            nb = int(mbit.group(1))
+            continue
+        if re.fullmatch(r'barrier(\s+q\[\d+\](\s*,\s*q\[\d+\])*|\s+q)?', g):
+            continue
+        sp = split_if(g)
         if sp is not None:
             for cond, body in sp:
-                for g in body:
-                    if not _STMT_GATE.fullmatch(g):
-                        raise ValueError('malformed statement in an if block: ' + g)
-                ops.append(('IF', cond, [gate_of(g) for g in body]))
+                for b in body:
+                    if not _STMT_GATE.fullmatch(b):
+                        raise ValueError('malformed statement in an if block: ' + b)
+                ops.append(('IF', cond, [gate_of(b) for b in body]))
             continue
-        for g in L.split(';'):
-            g = g.strip()
-            if not g:
-                continue
-            mm = re.fullmatch(r'c\[(\d+)\]\s*=\s*measure\s+q\[(\d+)\]', g)
-            if mm:
-                ops.append(('M', int(mm.group(2)), int(mm.group(1))))
-                continue
-            if '=' in g or g.startswith(('measure', 'if')):
-                raise ValueError('unsupported statement: ' + g)
-            if not _STMT_GATE.fullmatch(g):
-                raise ValueError('malformed statement: ' + g)
-            ops.append(('G',) + gate_of(g))
+        mm = re.fullmatch(r'c\[(\d+)\]\s*=\s*measure\s+q\[(\d+)\]', g)
+        if mm:
+            ops.append(('M', int(mm.group(2)), int(mm.group(1))))
+            continue
+        if '=' in g or g.startswith(('measure', 'if', 'qubit', 'bit', 'OPENQASM', 'include', 'barrier')):
+            raise ValueError('unsupported statement: ' + g)
+        if not _STMT_GATE.fullmatch(g):
+            raise ValueError('malformed statement: ' + g)
+        ops.append(('G',) + gate_of(g))
+    if N is None:
+        raise ValueError('no qubit register')
     _check_ops(N, nb, ops)
     return N, nb, ops
+
+
+def _statements(txt):
+    """Comments removed; statements split at `;`; `if (...) { ... }` (with nested ifs) kept as one statement."""
+    s = re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', ' ', txt, flags=re.S))
+    if '/*' in s or '*/' in s:
+        raise ValueError('unbalanced block comment')
+    out = []
+    while True:
+        s = s.lstrip()
+        if not s:
+            return out
+        if _IF_START.match(s):
+            _, _, rest = _if_parts(s)
+            out.append(s[:len(s) - len(rest)].strip())
+            s = rest
+            continue
+        k = s.find(';')
+        if k < 0:
+            raise ValueError('missing ; in: ' + s[:80])
+        g = s[:k].strip()
+        if '{' in g or '}' in g:
+            raise ValueError('unsupported block statement: ' + g[:80])
+        out.append(g)
+        s = s[k + 1:]
 
 
 def _check_ops(N, nb, ops):

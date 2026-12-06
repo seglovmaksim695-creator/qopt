@@ -26,7 +26,8 @@ import time
 from fractions import Fraction
 
 from .core import DPathSum, Blowup, Timeout, ZERO, peval
-from .circuit import DCircuit, NotDyadic, Unsupported, invert_prims, needed_K, parse_qasm, from_qc, _mod2
+from .circuit import (DCircuit, NotDyadic, Unsupported, invert_prims, needed_K, parse_qasm, from_qc, _mod2,
+                      exact_phase_problem)
 from .spec import QFTSpec, ArithSpec, ClassicalSpec, anf_over_vars
 
 __all__ = ['prove_dyadic', 'prove_equal', 'prove_spec', 'prove_qasm', 'VERDICTS', 'ENUM_MAX_VARS', 'MAX_SELFCHECK',
@@ -661,6 +662,10 @@ def prove_qasm(qasm, reference, phase='global', clean=False, budget_sec=120.0, *
                 anc = {i for i, nm in enumerate(names) if nm not in ins} | set(range(len(names), c.n))
         else:
             ref = parse_qasm(reference)
+        if phase == 'exact':
+            why = exact_phase_problem(c) or exact_phase_problem(ref)
+            if why:
+                raise Unsupported('--exact-phase: %s' % why)
     except (NotDyadic, Unsupported) as e:
         return dict(verdict='UNKNOWN', method='input', reason=str(e), time=round(time.time() - t0, 3))
     except (ValueError, TypeError, KeyError, IndexError, OSError) as e:
