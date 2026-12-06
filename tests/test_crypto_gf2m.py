@@ -4,6 +4,7 @@ Fast tests: small m with all inputs (bitsliced simulation, every AND / erasure p
 degree-2 argument, the exact prover on m = 3, 4, canaries, and the AND counts of the NIST sizes by counting (no
 simulation).  @slow: gate-level circuits and exact checks at m = 163, counts at m = 409, 571."""
 import os
+from qoptct.qsource import QasmText
 import random
 import tempfile
 
@@ -159,10 +160,10 @@ def test_multiply_prove_small():
         qc = write_tmp(schoolbook_qc(m, f), ".qc")
         for mode in ("strict", "clean"):
             C = G.gf2m_multiply(m, mode=mode, algorithm="crt")
-            r = prove(C.qasm(), qc, clean=(mode == "clean"), budget_sec=120)
+            r = prove(QasmText(C.qasm()), qc, clean=(mode == "clean"), budget_sec=120)
             assert r["status"] == "PROVED", (m, mode, r)
         D = mutate(G.gf2m_multiply(m, mode="strict", algorithm="crt"), "drop_and", 1)
-        assert prove(D.qasm(), qc, clean=False, budget_sec=120)["status"] == "REFUTED"
+        assert prove(QasmText(D.qasm()), qc, clean=False, budget_sec=120)["status"] == "REFUTED"
 
 
 @pytest.mark.slow
@@ -361,7 +362,7 @@ def test_itoh_prove_small(erase, lowering, alg):
         kw = dict(erase=erase, lowering=lowering, algorithm=alg)
         C = (G.gf2m_divide(m, **kw) if kind == "divide" else G.gf2m_inverse(m, **kw))
         qc = write_tmp(C.reference_qc(), ".qc")
-        r = prove(C.qasm(), qc, clean=True, budget_sec=150)
+        r = prove(QasmText(C.qasm()), qc, clean=True, budget_sec=150)
         assert r["status"] == "PROVED", (m, kind, r)
         assert prove(_drop_phase(C).qasm(), qc, clean=True, budget_sec=150)["status"] != "PROVED"
 

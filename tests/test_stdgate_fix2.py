@@ -138,7 +138,8 @@ def test_h4_verify_reads_every_statement(text, ref_h):
     from qoptct.verify._parse import parse_qasm_text
     N, nb, ops = parse_qasm_text(text)
     assert ops == [('G', 'x', (1,)), ('G', 'h', (0,))]
-    assert prove(text, ref_h, budget_sec=60)['status'] != 'PROVED'
+    from qoptct.qsource import QasmText
+    assert prove(QasmText(text), ref_h, budget_sec=60)['status'] != 'PROVED'
 
 
 def test_h4_verify_still_proves_the_correct_text(ref_h):

@@ -5,6 +5,7 @@ Function checks are classical and exact (bit-sliced run over ALL x in [1, p), wi
 erase condition); the emitted OpenQASM text is checked independently (qoptct.verify: sparse simulation and the exact
 prover) against a truth-table reference .qc built here from the definition, not from the circuit."""
 import random
+from qoptct.qsource import QasmText
 import re
 
 import pytest
@@ -270,7 +271,7 @@ def test_qasm_sparse_and_prove(p, legacy, tmp_path):
     C = kaliski_inverse(p, clean=True, legacy=legacy)
     ref = reference_qc(p, C.n, tmp_path / 'ref.qc')
     q = C.to_qasm()
-    s = verify.check_sparse(q, ref, clean=True, trials=2)
+    s = verify.check_sparse(QasmText(q), ref, clean=True, trials=2)
     assert s['ok'], s
     r = verify.prove(q, ref, clean=True, budget_sec=240)
     assert r['status'] == 'PROVED', r
@@ -282,7 +283,7 @@ def test_qasm_sparse_and_prove(p, legacy, tmp_path):
 def test_qasm_prove_slow(p, legacy, tmp_path):
     from qoptct import verify
     C = kaliski_inverse(p, clean=True, legacy=legacy)
-    r = verify.prove(C.to_qasm(), reference_qc(p, C.n, tmp_path / 'ref.qc'), clean=True, budget_sec=600)
+    r = verify.prove(QasmText(C.to_qasm()), reference_qc(p, C.n, tmp_path / 'ref.qc'), clean=True, budget_sec=600)
     assert r['status'] == 'PROVED', r
 
 
@@ -353,10 +354,10 @@ def test_qasm_mutants_refuted(legacy, tmp_path):
     assert L[k].startswith('cx q')
     muts.append(L[:k] + L[k + 1:])
     for j, m in enumerate(muts):
-        r = verify.prove('\n'.join(m) + '\n', ref, clean=True, budget_sec=120)
+        r = verify.prove(QasmText('\n'.join(m) + '\n'), ref, clean=True, budget_sec=120)
         assert r['status'] == 'REFUTED', r
         if j != 1:
-            assert not verify.check_sparse('\n'.join(m) + '\n', ref, clean=True, trials=2)['ok']
+            assert not verify.check_sparse(QasmText('\n'.join(m) + '\n'), ref, clean=True, trials=2)['ok']
         if j >= 1 and not legacy:      # kprove on T -> T^dagger takes minutes and ~0.9 GB: checked outside the tests
             assert _kprove(C, ref, tmp_path, txt='\n'.join(m) + '\n')['status'] == 'REFUTED'
 
@@ -367,7 +368,7 @@ def test_reference_rejects_wrong_function(legacy, tmp_path):
     from qoptct import verify
     C = kaliski_inverse(13, clean=True, legacy=legacy)
     ref = reference_qc(11, 4, tmp_path / 'ref.qc')
-    r = verify.prove(C.to_qasm(), ref, clean=True, budget_sec=120)
+    r = verify.prove(QasmText(C.to_qasm()), ref, clean=True, budget_sec=120)
     assert r['status'] == 'REFUTED', r
     assert _kprove(C, ref, tmp_path)['status'] == 'REFUTED'
 
