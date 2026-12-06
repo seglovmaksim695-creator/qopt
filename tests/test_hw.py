@@ -187,7 +187,18 @@ def test_relocate_keeps_equivalence(hh):
     circ, init, fin = relocate(c.circuit, c.init_map, c.final_map, hh)
     assert valid_for(circ, hh)
     assert verify_compiled(qc, circ, init, fin) is True
-    assert analyze(circ, hh, fin)["esp"] >= c.metrics["esp"] - 1e-12
+    # relocate re-ranks by the exact expected fidelity (idle decoherence included), the objective of compile_hw
+    assert analyze(circ, hh, fin)["fid"] >= c.metrics["fid"] - 1e-12
+
+
+def test_relocate_exact_rerank_never_worse_and_equivalent(hh):
+    qc = rand_circuit(5, 25, 13)
+    c = route_hw(qc, hh, trials=6, seed=3, do_relocate=False)[0]
+    c0, i0, f0 = relocate(c.circuit, c.init_map, c.final_map, hh, rerank=0)
+    c1, i1, f1 = relocate(c.circuit, c.init_map, c.final_map, hh, rerank=16)
+    assert valid_for(c1, hh) and verify_compiled(qc, c1, i1, f1) is True
+    assert analyze(c1, hh, f1)["fid"] >= analyze(c.circuit, hh, c.final_map)["fid"] - 1e-12
+    assert analyze(c1, hh, f1)["fid"] >= analyze(c0, hh, f0)["fid"] - 1e-9  # the cheap-score winner is in the re-ranked pool
 
 
 # ---- verification ---------------------------------------------------------------------------------------------

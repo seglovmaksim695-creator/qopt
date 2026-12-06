@@ -154,7 +154,7 @@ def valid_for(circ, dev):
     return True
 
 
-def relocate(circ, init_map, final_map, dev, max_maps=3000, seconds=5.0):
+def relocate(circ, init_map, final_map, dev, max_maps=3000, seconds=5.0, rerank=16):
     """Move the compiled circuit to the isomorphic region of the device with the best expected fidelity
     (same idea as Qiskit's VF2PostLayout, scored with metrics.analyze terms).  Returns (circ, init, final)."""
     import math
@@ -197,14 +197,31 @@ def relocate(circ, init_map, final_map, dev, max_maps=3000, seconds=5.0):
     good.add_nodes_from(range(dev.n))
     good.add_edges_from_no_data(sorted(dev.edges))
     cnt = 0
+    pool = []
     for mp in rx.vf2_mapping(good, g, subgraph=True, induced=False, id_order=False):
         m = {nodes[j]: i for i, j in mp.items()}
         s = score(m)
+        if s < math.inf:
+            pool.append((s, cnt, m))
         if s < bs - 1e-12:
             best, bs = m, s
         cnt += 1
         if cnt >= max_maps or time.time() - t0 > seconds:
             break
+    if rerank and pool:
+        # exact re-ranking (idle decoherence and readout included) of the best few mappings by the cheap score
+        def relabel(m):
+            o = QuantumCircuit(dev.n, global_phase=circ.global_phase)
+            for ins in circ.data:
+                o.append(ins.operation, [m[circ.find_bit(q).index] for q in ins.qubits])
+            return o
+        from .metrics import analyze as _an
+        cand = [m for _, _, m in sorted(pool, key=lambda x: (x[0], x[1]))[:rerank]] + [ident]
+        bf = -1.0
+        for m in cand:
+            f = _an(relabel(m), dev, [m[p] for p in final_map])["fid"]
+            if f > bf + 1e-12:
+                best, bf = m, f
     if best is ident:
         return circ, init_map, final_map
     out = QuantumCircuit(dev.n, global_phase=circ.global_phase)
@@ -436,6 +453,14 @@ def compile_hw(qc, backend, seeds=(0,), seconds=20.0, trials=None, objective="fi
             cands.append(c); lay.append(c.init_map)
     if "hw" in strategies:
         cands += route_hw(qc, dev, lay[:2], seconds, trials, seed=s0, objective=objective, log=log)
+        qs = [c for c in cands if c.name == "qiskit"]
+        if qs:  # Qiskit's best result moved to the best-calibrated isomorphic region (exact fidelity re-ranking)
+            t1 = time.time()
+            qb = min(qs, key=_key("fid"))
+            c2, i2, f2 = relocate(qb.circuit, qb.init_map, qb.final_map, dev)
+            if c2 is not qb.circuit:
+                cands.append(Cand("qiskit+reloc", c2, i2, f2, analyze(c2, dev, f2), time.time() - t1,
+                                  note=qb.note + " +relocate"))
     for k, alt in enumerate(alts):
         lay = []
         if alt.num_qubits != qc.num_qubits:
