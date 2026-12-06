@@ -176,15 +176,17 @@ The answer is UNKNOWN / NOT PROVED (never PROVED), with the reason, when:
 * Qiskit cannot read the file (except the angle-free subset above), or reads a different circuit, or the angle differences add
   up to more than 1e-9 rad;
 * the two readings have a different gate structure and the circuit has measurements, conditions or more than 10 qubits
-  (otherwise the matrices are compared, absolute tolerance 1e-9);
+  (otherwise the matrices are compared: the operator norm of the difference, after aligning the global phase where the phase is
+  not checked, is at most 1e-9; not a per-entry tolerance);
 * `dyadic prove --exact-phase` on OpenQASM 2 or with U / u3 / u2 (their global phase differs between the standard and Qiskit).
 
 A file the command cannot read at all (for example OpenQASM 2 with `qreg` for `kprove`) is an input error, exit code 3.
 
 What is not covered by this check: `qoptct qiskit ...` proves Qiskit objects through its own translation (checked against Qiskit
 `Operator` on small sizes, no OpenQASM text is involved); the readers of the `exact2` and `algebra` engines accept only a stricter
-language than the checked one; `qoptct compose` reads its own strict line format of AND / ERASE gadgets. From Python, a `str` is a
-path; pass text as `qoptct.qsource.QasmText(text)` (`qoptct.verify.prove` / `prove_text` also take text, see their docstrings).
+language than the checked one; `qoptct compose` reads its own strict line format of AND / ERASE gadgets. From Python, a `str` is
+always a path, also for `qoptct.verify.prove`, `check_dense` and `check_sparse` (a text that is not a file is an error, never
+read as text); pass text as `qoptct.qsource.QasmText(text)` (`qoptct.verify.prove_text(text, ...)` does the same for `prove`).
 
 `qoptct kprove CIRCUIT.qasm REF.qc [--clean] [--budget S] [--engine auto|bdd|anf|sample|exact2] [--max-mb MB] [--json]`
 (new in 0.5) is an exact prover for large

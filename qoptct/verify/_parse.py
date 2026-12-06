@@ -434,10 +434,10 @@ class QasmFile:
     """Context manager: accepts a path or OpenQASM text and yields the path of a PRIVATE copy of that text
     (FIX3, AUD3 H6: the text is read once; whoever reads the yielded path sees exactly `self.text`).
       * qoptct.qsource.QasmText or os.PathLike: explicit text / explicit path;
-      * plain str: if a file (or any entry) of that name exists, it is a PATH and the file is read -- a path is never
-        taken as text because of its characters.  Otherwise a str with a newline (or starting with OPENQASM) is
-        text: the documented text contract of the optimizer's contributed modules (qopt_core.call_contrib passes
-        the text as a plain str through JSON to a child process).  Commands always pass QasmText."""
+      * plain str: ALWAYS a path (FIX4, AUD4 finding 1; before it a str with a newline was text unless an entry of
+        that name existed in the cwd, so a planted file named like the text was proved instead of the text).
+        Text only as QasmText (or verify.prove_text).  The optimizer's child processes (qopt_core.call_contrib)
+        get QasmText arguments through a JSON marker."""
 
     def __init__(self, qasm_or_path):
         self.src = qasm_or_path
@@ -445,12 +445,8 @@ class QasmFile:
         self.text = None
 
     def __enter__(self):
-        from ..qsource import QasmText, read_source
-        src = self.src
-        if isinstance(src, str) and not isinstance(src, QasmText) and not os.path.lexists(src) \
-                and ('\n' in src or src.lstrip().startswith('OPENQASM')):
-            src = QasmText(src)
-        self.text = read_source(src, 'circuit')
+        from ..qsource import read_source
+        self.text = read_source(self.src, 'circuit')
         fd, self.tmp = tempfile.mkstemp(suffix='.qasm', prefix='qoptct_verify_')
         with os.fdopen(fd, 'w', encoding='utf8', newline='') as f:
             f.write(self.text)

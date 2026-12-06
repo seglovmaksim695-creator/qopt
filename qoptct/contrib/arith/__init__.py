@@ -20,6 +20,7 @@ import os
 import tempfile
 import time
 
+from qoptct.qsource import QasmText
 from . import tt
 from .ir import BuildError, lower_ops, peephole, to_qasm, count, check_text
 from . import fam, hwb
@@ -125,7 +126,7 @@ def build_all(qc_path, clean, budget_sec=60.0, external=True):
         good = []
         for i, r in enumerate(res):
             left = budget_sec - (time.time() - t0)
-            ok, how = _external(r['qasm'], qc_path, clean, max(5.0, left / (len(res) - i)))
+            ok, how = _external(QasmText(r['qasm']), qc_path, clean, max(5.0, left / (len(res) - i)))
             if ok:
                 r['note'] += '; ' + how
                 good.append(r)

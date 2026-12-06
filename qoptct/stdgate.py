@@ -32,7 +32,7 @@ LIMIT = 1 << 20          # largest magnitude of a number or an intermediate valu
 ANGLE_TOL = 1e-9         # absolute tolerance (radians) for the WHOLE circuit: sum over all angles of |our exact
                          # angle - the float of the standard reader| (FIX3, AUD3 H7; it was per angle)
 MAX_DENSE = 10           # matrix comparison only up to this many qubits
-DENSE_ATOL = 1e-9        # matrix comparison: largest |entry difference| (absolute, no relative tolerance)
+DENSE_ATOL = 1e-9        # matrix comparison: operator (spectral) norm of the difference (FIX4; was per entry)
 _PI = Fraction('3.14159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706798')
 _TWO_PI = 2 * _PI
 
@@ -649,6 +649,27 @@ def _program_circuit(P):
     return to_qiskit(P.n, prims, symbols={k: Parameter(k[2:]) for k in atoms})
 
 
+def _norm_close(A, B, tol=None):
+    """-> (equal up to a global phase, equal with the same global phase) for two square matrices: the operator
+    (spectral, largest singular value) norm of the difference is <= tol (FIX4, AUD4 finding 4).  An element-wise
+    tolerance lets the norm grow by up to a factor 2^n for n qubits (about 1e-6 at 10 qubits).  Up to the phase:
+    B is multiplied by the unit number that is closest in the Frobenius norm (trace of B^dagger A); any phase
+    that passes is a valid certificate, a worse phase only makes the check stricter."""
+    import numpy as np
+    tol = DENSE_ATOL if tol is None else tol
+    A = np.asarray(A, dtype=complex)
+    B = np.asarray(B, dtype=complex)
+    if A.shape != B.shape or A.ndim != 2 or A.shape[0] != A.shape[1] or not (np.isfinite(A).all() and np.isfinite(B).all()):
+        return False, False
+    same = bool(np.linalg.norm(A - B, 2) <= tol)
+    t = np.trace(B.conj().T @ A)
+    if abs(t) < 0.5:       # unitary matrices equal up to a phase have |trace| = dimension
+        return same, same
+    ph = t / abs(t)
+    up = bool(np.linalg.norm(A - ph * B, 2) <= tol)
+    return up or same, same
+
+
 def _dense(ours, theirs_qc, trials=3, seed=12345):
     """-> (same up to the global phase, same global phase) by Qiskit Operator with random parameter values."""
     import random
@@ -663,9 +684,10 @@ def _dense(ours, theirs_qc, trials=3, seed=12345):
         val = {nm: rng.uniform(-math.pi, math.pi) for nm in names}
         A = Operator(a.assign_parameters({p: val[p.name] for p in a.parameters}) if a.parameters else a)
         B = Operator(b.assign_parameters({p: val[p.name] for p in b.parameters}) if b.parameters else b)
-        # FIX3: absolute tolerance only (rtol 0); Qiskit's default rtol 1e-5 would accept a whole-circuit error of 1e-5
-        up = up and bool(A.equiv(B, rtol=0.0, atol=DENSE_ATOL))
-        ex = ex and bool(np.allclose(A.data, B.data, rtol=0.0, atol=DENSE_ATOL))
+        # FIX3: no relative tolerance; FIX4: the tolerance is on the OPERATOR NORM of the difference, not per entry
+        u1, e1 = _norm_close(A.data, B.data)
+        up = up and u1
+        ex = ex and e1
     return up, ex and up
 
 

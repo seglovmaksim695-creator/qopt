@@ -20,6 +20,7 @@ a global phase.  What is different is only the search:
 """
 import hashlib, json, os, time
 from pathlib import Path
+from qoptct.qsource import QasmText
 
 FAST_SEC = float(os.environ.get("QOPT_FAST_SEC", "8"))
 # (program module, share of the search budget it may still use when it starts)
@@ -80,7 +81,7 @@ def _exact_status(qc, c, names, ref, seconds, ref_path=None):
         path = str(Path(ref_path).resolve()) if ref_path else str(tmp / "ref.qc")
         if not ref_path:
             qc.save_qc(path, names, ref)
-        r, why = qc.call_contrib("verify", "prove", (qc.low_to_qasm(len(names), c), path, False, float(seconds)),
+        r, why = qc.call_contrib("verify", "prove", (QasmText(qc.low_to_qasm(len(names), c)), path, False, float(seconds)),
                                  seconds=float(seconds), grace=1.0, max_rss_mb=MAX_PROVER_MB)
         return r.get("status") if isinstance(r, dict) else (None if why is None else "UNKNOWN: " + str(why)[:60])
     finally:

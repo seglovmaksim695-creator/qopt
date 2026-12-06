@@ -95,6 +95,7 @@ def limited(seconds, fn, *a):
         if _LIMITS and _LIMITS[-1] != float("inf"):  # re-arm the enclosing limit (fires at once if it has passed)
             signal.setitimer(signal.ITIMER_REAL, max(0.001, _LIMITS[-1] - time.time()))
 from pathlib import Path
+from qoptct.qsource import QasmText
 
 __version__ = "0.9.0.dev0"
 TORCH_MSG = ('the neural mode (--net / net=True) needs PyTorch, which is an optional dependency of qoptct.\n'
@@ -435,7 +436,7 @@ def _prove_unitary_exact(c, names, ref, seconds):
     try:
         path = str(tmp / "ref.qc")
         save_qc(path, names, ref)
-        r, _ = call_contrib("verify", "prove", (low_to_qasm(len(names), c), path, False, float(sec)), seconds=sec)
+        r, _ = call_contrib("verify", "prove", (QasmText(low_to_qasm(len(names), c)), path, False, float(sec)), seconds=sec)
         return True if isinstance(r, dict) and r.get("status") == "PROVED" else None
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -492,7 +493,17 @@ _RUNNER = r"""
 import json, sys, importlib
 mod, fn, args_path, out_path = sys.argv[1:5]
 a = json.load(open(args_path))
+def _dec(x):
+    from qoptct.qsource import QasmText
+    if isinstance(x, dict):
+        if set(x) == {"__qasm_text__"}:
+            return QasmText(x["__qasm_text__"])
+        return {k: _dec(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_dec(v) for v in x]
+    return x
 try:
+    a = _dec(a)
     r = getattr(importlib.import_module(mod), fn)(*a["args"], **a["kwargs"])
     res = {"ok": True, "result": r}
 except BaseException as e:
@@ -574,6 +585,18 @@ def _tree_rss_kb(pid):
     return sum(r for q, _, r in rows if q in tree)
 
 
+def _enc_args(x):
+    """JSON form of call arguments: an explicit text (qsource.QasmText) keeps its meaning in the child process."""
+    from qoptct.qsource import QasmText
+    if isinstance(x, QasmText):
+        return {"__qasm_text__": str(x)}
+    if isinstance(x, (list, tuple)):
+        return [_enc_args(v) for v in x]
+    if isinstance(x, dict):
+        return {k: _enc_args(v) for k, v in x.items()}
+    return x
+
+
 def call_contrib(name, fn, args=(), kwargs=None, seconds=60.0, grace=None, max_rss_mb=None):
     """Run qoptct.<name>.<fn>(*args, **kwargs) in a child process, killed after seconds + grace
     (default grace: 5 s + 25 % of seconds, at most 30 s; covers interpreter start and imports).
@@ -590,7 +613,7 @@ def call_contrib(name, fn, args=(), kwargs=None, seconds=60.0, grace=None, max_r
     grace = min(30.0, 5.0 + 0.25 * seconds) if grace is None else grace
     tmp = Path(tempfile.mkdtemp(prefix="qopt_mod_"))
     try:
-        (tmp / "a.json").write_text(json.dumps({"args": list(args), "kwargs": kwargs or {}}))
+        (tmp / "a.json").write_text(json.dumps({"args": _enc_args(list(args)), "kwargs": _enc_args(kwargs or {})}))
         env = dict(os.environ)
         env["PYTHONPATH"] = os.pathsep.join([str(ROOT.parent)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
         p = subprocess.Popen([sys.executable, "-c", _RUNNER, _modname(name), fn,
@@ -921,7 +944,7 @@ def check_qasm(text, path, clean, budget=None, log=None):
         return False, "fewer qubits than the input"
     if st[0] <= SIM_MAX_QUBITS and ("^" in text or "reset" in text):
         # XOR conditions / resets (CX post-pass output): read by the dense checker of qoptct.verify, not by verify_qasm
-        q, err = call_contrib("verify", "check_dense", (text, str(Path(path).resolve())), {"clean": bool(clean)},
+        q, err = call_contrib("verify", "check_dense", (QasmText(text), str(Path(path).resolve())), {"clean": bool(clean)},
                               seconds=PROVE_SEC)
         if err or not isinstance(q, dict) or q.get("F") is None:
             return False, f"dense check: {err or (q or {}).get('error')}"[:200]
@@ -945,7 +968,7 @@ def check_qasm(text, path, clean, budget=None, log=None):
     if sec < 5:
         return False, "no time left for the exact proof"
     ref = str(Path(path).resolve())
-    r, err = call_contrib("verify", "prove", (text, ref, clean, sec), seconds=sec)
+    r, err = call_contrib("verify", "prove", (QasmText(text), ref, clean, sec), seconds=sec)
     if err or not isinstance(r, dict):
         return False, f"prover: {err or 'bad result'}"
     if r.get("status") == "PROVED":
@@ -1013,15 +1036,15 @@ def strong_check(text, ref, clean, seconds=None):
     ref = str(Path(ref).resolve())
     nt = strong_trials(nq)
     if nq <= SIM_MAX_QUBITS:
-        q, err = call_contrib("verify", "check_dense", (text, ref), {"clean": bool(clean), "trials": nt, "seed": 7919},
+        q, err = call_contrib("verify", "check_dense", (QasmText(text), ref), {"clean": bool(clean), "trials": nt, "seed": 7919},
                               seconds=sec)
         eng = f"dense {nt} trials"
     else:
-        q, err = call_contrib("verify", "check_sparse", (text, ref), {"clean": bool(clean), "trials": nt, "seed": 7919},
+        q, err = call_contrib("verify", "check_sparse", (QasmText(text), ref), {"clean": bool(clean), "trials": nt, "seed": 7919},
                               seconds=sec)
         eng = f"sparse {nt} trials"
         if not err and isinstance(q, dict) and q.get("F") is None and not clean:
-            q, err = call_contrib("verify", "check_big", (text, ref), {"x_trials": 8, "m_trials": 8, "seed": 7919},
+            q, err = call_contrib("verify", "check_big", (QasmText(text), ref), {"x_trials": 8, "m_trials": 8, "seed": 7919},
                                   seconds=sec)
             eng = "path-sum sampler 8x8"
     if not err and isinstance(q, dict) and q.get("ok") and q.get("F") is not None and q["F"] > 1 - 1e-9:
@@ -1042,7 +1065,7 @@ def _also_prove(text, path, clean, budget, how):
     sec = (budget or Budget()).give(SMALL_PROVE_SEC)
     st = None
     if sec >= 5:
-        r, err = call_contrib("verify", "prove", (text, str(Path(path).resolve()), bool(clean), sec), seconds=sec)
+        r, err = call_contrib("verify", "prove", (QasmText(text), str(Path(path).resolve()), bool(clean), sec), seconds=sec)
         st = r.get("status") if isinstance(r, dict) else None
         if st == "REFUTED":
             return False, how + f"; prover REFUTED ({r.get('method')})"
@@ -1090,7 +1113,7 @@ def cxpass_qasm(text, path, clean, budget, log, better):
     sec = budget.give(module_sec("cxpass"))
     if st0 is None or sec < min(5.0, CONTRIB_SEC):
         return None
-    r, err = call_contrib("contrib.cxpass", "improve", (text, bool(clean)),
+    r, err = call_contrib("contrib.cxpass", "improve", (QasmText(text), bool(clean)),
                           {"budget_sec": sec, "ref": str(Path(path).resolve())}, seconds=sec, max_rss_mb=CXPASS_MAX_MB)
     if err or not isinstance(r, str):
         log.append(f"cxpass: {err or 'bad result'}"); return None
@@ -1119,7 +1142,7 @@ def cxpass_unitary(best, ref, n, budget, log, path=None, info=None):
             path = str(tmp / "ref.qc")
             save_qc(path, [f"q{i}" for i in range(n)], ref)
         path = str(Path(path).resolve())
-        r, err = call_contrib("contrib.cxpass", "improve", (low_to_qasm(n, best), False), {"budget_sec": sec, "ref": path},
+        r, err = call_contrib("contrib.cxpass", "improve", (QasmText(low_to_qasm(n, best)), False), {"budget_sec": sec, "ref": path},
                               seconds=sec, max_rss_mb=CXPASS_MAX_MB)
         u = qasm_unitary(r) if isinstance(r, str) else None
         if err or u is None or u[0] != n:
@@ -1392,7 +1415,7 @@ def _qiskit_readable_final(fin, final, pre_cx, a, names, unitary, rep, cap):
         if need:
             if not contrib_available("verify"):
                 continue
-            pr, err = call_contrib("verify", "prove", (txt, str(Path(a.input).resolve()), bool(a.clean), sec), seconds=sec)
+            pr, err = call_contrib("verify", "prove", (QasmText(txt), str(Path(a.input).resolve()), bool(a.clean), sec), seconds=sec)
             status = pr.get("status") if isinstance(pr, dict) else f"error: {err}"
             info.setdefault("tried", []).append({"variant": tag, "t": st[1], "cx": st[2], "proof": status})
             if status != "PROVED":

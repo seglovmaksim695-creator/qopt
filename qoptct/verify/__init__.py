@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """qoptct.verify -- exact and fast verification of qoptct circuits against their .qc reference.
 
-    prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0)    # a path is read as a file (see _parse.QasmFile)
+    prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0)    # a str is a path; text: QasmText / prove_text
     prove_text(qasm_text, ref_qc_path, ...)                            # explicit OpenQASM text
         -> {"status": "PROVED" | "REFUTED" | "UNKNOWN", "method": str, "detail": str, ...}
 
@@ -58,8 +58,8 @@ def _detail_of(r):
 
 
 def prove(qasm_or_path, ref_qc_path, clean=False, budget_sec=120.0, use_qcec=True, max_width=22, std_gate=True):
-    """Exact equivalence check of a qoptct OpenQASM 3 circuit (path, or text: see _parse.QasmFile; prove_text for
-    explicit text) against a .qc reference.
+    """Exact equivalence check of a qoptct OpenQASM 3 circuit against a .qc reference.  A plain str is ALWAYS a path
+    (FIX4); circuit text only as qoptct.qsource.QasmText or through prove_text.
     std_gate (default True): the text must be read the same way by a standard reader (qoptct.stdgate), else UNKNOWN.
     budget_sec: wall-clock limit for the whole call (None = no limit, runs in-process). The prover runs in a separate
     Python process that is killed at the limit. max_width bounds the trace-miter tables (2^w * 32 bytes each;

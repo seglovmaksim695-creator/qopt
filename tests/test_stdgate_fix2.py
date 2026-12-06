@@ -143,7 +143,8 @@ def test_h4_verify_reads_every_statement(text, ref_h):
 
 def test_h4_verify_still_proves_the_correct_text(ref_h):
     from qoptct.verify import prove
-    r = prove('OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\nh q[0];\n', ref_h, budget_sec=60)
+    from qoptct.qsource import QasmText
+    r = prove(QasmText('OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\nh q[0];\n'), ref_h, budget_sec=60)
     assert r['status'] == 'PROVED' and r['standard_reader']['agree']
 
 

@@ -15,6 +15,8 @@ import time
 
 import numpy as np
 
+from qoptct.qsource import QasmText
+
 from . import ir
 
 MAX_SV = 22
@@ -241,7 +243,7 @@ def _dense(text, ref_qc, clean, trials, seed=20261114):
     except Exception:
         return None
     try:
-        r = check_dense(text, ref_qc, clean=clean, trials=trials, seed=seed)
+        r = check_dense(QasmText(text), ref_qc, clean=clean, trials=trials, seed=seed)
     except Exception:
         return None
     if r.get("ok"):

@@ -34,7 +34,11 @@ name with a line break; in the audits such files were written by hand.
 * **H6** — `kprove` with the default engine (and `--engine exact2`) took a file NAME that contains a line break for the circuit
   text itself; so did `aprove` / `kprove --engine algebra` and `dyadic prove` (`--reference` and `--qft`).  Confirmed on 0.8.0:
   PROVED, exit code 0, for an EMPTY file whose name spells a CNOT, a Toffoli gadget, `out == x`, or an H gate.  Only paths that
-  contain line breaks were affected (for kprove also starting with `//`); `qoptct prove` was not affected.
+  contain line breaks were affected (for kprove also starting with `//`); the subcommand `qoptct prove` was not affected, but
+  `python -m qoptct.verify NAME REF.qc` (and `verify.prove` from Python) with such a path WAS: PROVED, exit code 0 (reproduced by
+  the audit AUD4 on v0.8.0).  For `kprove` in 0.8.0 the audit reproduced the false PROVED with `--engine exact2`; with the
+  default engine (`auto`) the same example gave REFUTED (the engine choice depends on the form of the circuit, so `auto` is not
+  known to be safe).
 H3 and H7 concern parts that are new in 0.9 (`rot fold`, the standard-reading gate) and were never in a release.
 
 ### Fixed
@@ -44,14 +48,18 @@ H3 and H7 concern parts that are new in 0.9 (`rot fold`, the standard-reading ga
   is not the file.  Now every command reads the file once and gives exactly that text to the gate and to the prover (kprove's
   engines work on private copies of it).  In Python a `str` / `os.PathLike` is a path; text is passed explicitly as
   `qoptct.qsource.QasmText(text)` (`exact2.prove_degree2`, `algebra.aprove`, `compose.lift` / `verify_kaliski` / `verify_ecadd`,
-  `dyadic.prove_qasm`; `dyadic.parse_qasm` takes text only).  `qoptct.verify.prove` keeps accepting text as a plain string (the
-  documented interface of the optimizer's modules), but a string that names an existing file is always read as that file;
-  `verify.prove_text` takes explicit text.
+  `dyadic.prove_qasm`; `dyadic.parse_qasm` takes text only).  `qoptct.verify.prove` first kept accepting text as a plain
+  string unless a file of that name existed; that left a hole (AUD4, finding 1: a file planted in the working directory with the
+  name of the text was proved instead of the text), closed in 0.9: a plain `str` is ALWAYS a path in `verify.prove`,
+  `check_dense`, `check_sparse` and `check_big`; text only as `QasmText` or `verify.prove_text`.  The optimizer passes text to its
+  child processes explicitly (`call_contrib` carries `QasmText` through JSON).
 * **One angle tolerance for the whole circuit** (audit AUD3, H7).  The gate compared every angle with 1e-9 rad separately, so the
   rounding of many gates could add up: 8000 copies of `p(((141543.4163764 + 0.3303083) - 141543.7466847 + 0.25)*pi)` were folded
   by `rot fold` and PROVED, while Qiskit's reading of the input and the written output differ by 1.6e-7 rad.  Now the SUM of the
   differences over all angles of the circuit must be <= 1e-9 rad (otherwise UNKNOWN / NOT_PROVED); the matrix comparison (circuits
-  of a different gate structure, <= 10 qubits) no longer has Qiskit's relative tolerance (rtol 1e-5), only an absolute 1e-9.
+  of a different gate structure, <= 10 qubits) no longer has Qiskit's relative tolerance (rtol 1e-5); since AUD4 (finding 4) the
+  tolerance is on the operator norm of the difference (<= 1e-9, after aligning the global phase where the phase is not checked),
+  not on every entry: an entry-wise 1e-9 allows a norm of up to about 1e-6 at 10 qubits.
 * `qoptct kprove` on a file it cannot read (for example OpenQASM 2 with `qreg`) crashed with exit code 1, which means REFUTED; it
   now answers ERROR with exit code 3 (input error), as `--help` says.
 * **One standard-reading gate for every command that reads OpenQASM text and may say PROVED** (audit AUD2: H3, H4, H5).

@@ -11,6 +11,7 @@ import pathlib
 import time
 
 from . import improve_report, ir
+from qoptct.qsource import QasmText
 
 
 def _independent(text, qc, clean, prove_sec):
@@ -22,12 +23,12 @@ def _independent(text, qc, clean, prove_sec):
     N = ir.parse(text)[0]
     if N <= 22:
         try:
-            res["dense"] = bool(check_dense(text, qc, clean=clean, trials=30)["ok"])
+            res["dense"] = bool(check_dense(QasmText(text), qc, clean=clean, trials=30)["ok"])
         except Exception as e:  # pragma: no cover
             res["dense"] = repr(e)[:80]
     if prove_sec > 0:
         try:
-            r = prove(text, qc, clean=clean, budget_sec=prove_sec)
+            r = prove(QasmText(text), qc, clean=clean, budget_sec=prove_sec)
             res["prove"] = r.get("status"); res["prove_method"] = r.get("method")
         except Exception as e:  # pragma: no cover
             res["prove"] = repr(e)[:80]
