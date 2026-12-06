@@ -659,6 +659,16 @@ registries and `qoptct results` state: Qiskit `comparator-gate` (n = 16, no cana
 Qiskit `modular-adder-gate` (canaries at n = 32; some mutants at n = 256 exceed the memory limit of the prover).  Overview, assumptions and
 reproduction commands: [`docs/FOREIGN.md`](docs/FOREIGN.md); details in `docs/QISKIT.md`, `PROJECTQ.md`, `DYADIC.md`, `AUTO.md`, `LOOP.md`.
 
+### `rot optimize` and `QoptRotPass` (R4, merged in M4)
+
+```
+qoptct rot optimize IN.qasm -o OUT.qasm [--report r.json] [--no-cx]
+```
+Every output is proved against the input (`rot fold` prover); if not, the input is written and the exit code is 2.
+In Qiskit: `QoptRotPass(max_eps="1e-12", require_proof=True)`.  After `run`, `last["verification"]` is `proved-exact`
+(total bound 0) or `proved-within-eps` and `last["epsilon"]` is the rigorous total bound (operator norm, up to a global phase,
+summed over the replaced runs); a run whose bound would push the total above `max_eps`, or that has no strict bound, is not replaced.
+
 ### PROVED-WITHIN-EPS: `rot check` and `rot synth` (0.10, in development)
 
 ```

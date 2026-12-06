@@ -4,6 +4,16 @@ Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.
 
 ## 0.11.0.dev0 — unreleased
 
+### Added (R4, merged by M4)
+* **`qoptct rot optimize IN -o OUT [--report r.json]`**: phase folding, Clifford-angle cleanup, inverse cancellation and a CX pass; the output is
+  proved against the input (otherwise the input is written, exit 2). **`QoptRotPass`** (Qiskit): circuits with Rz/P/Rx/Ry/U/CP and free
+  Parameters are no longer walls.
+* **`QoptRotPass` labels use the rigorous bound of `qoptct.rot.epsilon`** (R4 had `proved-eps`, an angle tolerance of 1e-10 without a strict
+  estimate). `proved-exact` only when the total bound is 0; otherwise `proved-within-eps` with the number in `last["epsilon"]`: cost of
+  reading the input floats near pi*p/2^k as exact multiples + bound of the returned Qiskit floats against the exact twin + extra bound of the
+  Pauli-frame prover. A run is replaced only while the running total stays <= `max_eps` (parameter, default 1e-12). No strict bound
+  (for example a Parameter coefficient that is not exactly representable) -> the run is left alone. `require_proof=True` accepts only these two labels.
+
 ### Changed (FIX5, after audit AUD5)
 * **`rot check` / `rot synth` / `verify_synth`: the difference between our exact reading and Qiskit's float reading of the input and of the
   output is added to the rigorous bound** (`reader_discrepancy` in every `rot fold|check|synth` and `dyadic prove` report). Before, a
