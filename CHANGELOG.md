@@ -2,7 +2,7 @@
 
 Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.8.0; 0.5.0 to 0.7.0 were not released separately.
 
-## 0.10.0 — unreleased (release candidate `0.10.0.dev0`; nothing of this is published)
+## 0.10.0 — 2026-12-07
 
 This one entry replaces the two internal entries "0.9.0.dev0" and "0.11.0.dev0". Those numbers were labels of development stages,
 never releases; everything below goes out as 0.10.0. Published so far: 0.8.0 (2026-11-24, PyPI).

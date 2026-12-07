@@ -22,7 +22,7 @@ from qoptct.rot.qasm import (Circ, GATES, QasmError, Unsupported, dumps, from_qi
 from qoptct.rot.sympath import prove
 
 ROOT = Path(__file__).resolve().parent.parent
-BENCH = Path(os.environ.get('QOPT_R2_BENCH', '/Users/max/qopt-next/work/R2/bench'))
+BENCH = Path(os.environ.get('QOPT_R2_BENCH', Path(__file__).resolve().parent / '_mqt_bench_not_shipped'))
 PI = math.pi
 
 

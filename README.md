@@ -6,8 +6,7 @@
 
 > **Package name:** the project is called *qopt*, but on PyPI the name `qopt` belongs to an unrelated project.
 > The package is installed and imported as **`qoptct`**: `pip install qoptct`, `import qoptct`, command `qoptct`.
-> **This README describes the release candidate 0.10.0.dev0 (unreleased).** The last published version is 0.8.0; what changed, and which
-> answers of 0.8.0 were wrong, is in [`CHANGELOG.md`](CHANGELOG.md).
+> **Version 0.10.0 (2026-12-07).** What changed since 0.8.0, and which answers of 0.8.0 were wrong, is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What qoptct does
 

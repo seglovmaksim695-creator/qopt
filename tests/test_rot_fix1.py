@@ -19,7 +19,7 @@ from qoptct.rot.angle import Ang
 from qoptct.rot.qasm import Circ, QasmError, Unsupported, dumps, loads
 from qoptct.rot.stdcheck import check_text, flatten, qiskit_read
 
-BENCH = Path(os.environ.get('QOPT_R2_BENCH', '/Users/max/qopt-next/work/R2/bench'))
+BENCH = Path(os.environ.get('QOPT_R2_BENCH', Path(__file__).resolve().parent / '_mqt_bench_not_shipped'))
 INTFRAC = re.compile(r'(?<![\w.])(\d+)/(\d+)(?![\w.])')          # an integer literal divided by an integer literal
 H3 = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\n'
 H2 = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\n'
