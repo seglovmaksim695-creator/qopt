@@ -729,6 +729,20 @@ In Qiskit: `QoptRotPass(max_eps="1e-12", require_proof=True)`.  After `run`, `la
 (total bound 0) or `proved-within-eps` and `last["epsilon"]` is the rigorous total bound (operator norm, up to a global phase,
 summed over the replaced runs); a run whose bound would push the total above `max_eps`, or that has no strict bound, is not replaced.
 
+### Depth: `--objective` (rot optimize, rot optimize --blocks, rot pauli)
+
+```
+qoptct rot optimize in.qasm -o out.qasm --objective cx|depth|balanced
+```
+
+- `cx` (default): fewest CX, exactly as before. The written layout is the shallowest of several exactly equivalent ones
+  (tree-shaped parity ladders; gates exchanged only when they commute, e.g. CX with a common control). CX never changes.
+- `depth`: the candidate with the smallest depth wins; CX never above the input's. For `--blocks` a re-synthesised
+  2-qubit block is kept only if its depth does not grow.
+- `balanced`: a candidate / block is accepted when the CX it saves is at least the depth it adds.
+Every output is proved by the same prover as before. For `--blocks` the exchange of commuting gates is made after the
+certificate and checked independently (`qoptct.rot.depth.check_permutation`); if that check fails the unscheduled text is kept.
+
 ### `rot pauli`: Pauli-rotation resynthesis
 
 ```
