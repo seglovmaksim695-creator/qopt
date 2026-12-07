@@ -1,29 +1,111 @@
-# qopt — a verified Clifford+T circuit optimizer
+# qopt — a circuit optimizer in which every result is proved or honestly labelled
 
 [![PyPI](https://img.shields.io/pypi/v/qoptct.svg)](https://pypi.org/project/qoptct/)
 [![tests](https://github.com/seglovmaksim695-creator/qopt/actions/workflows/tests.yml/badge.svg)](https://github.com/seglovmaksim695-creator/qopt/actions/workflows/tests.yml)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24182059.svg)](https://doi.org/10.5281/zenodo.24182059)
 
 > **Package name:** the project is called *qopt*, but on PyPI the name `qopt` belongs to an unrelated project.
-> Since version 0.3.0 the package is therefore installed and imported as **`qoptct`**:
-> `pip install qoptct`, `import qoptct`, command `qoptct`.
+> The package is installed and imported as **`qoptct`**: `pip install qoptct`, `import qoptct`, command `qoptct`.
+> **This README describes the release candidate 0.10.0.dev0 (unreleased).** The last published version is 0.8.0; what changed, and which
+> answers of 0.8.0 were wrong, is in [`CHANGELOG.md`](CHANGELOG.md).
 
-`qopt` reduces the **T count** and the **CNOT (CX) count** of Clifford+T circuits given as Toffoli networks
-(Feynman `.qc` format). It has a unitary mode and measurement-based modes, and it **never reports a circuit that
-has not been checked**, and it says how: the JSON report has a field `verification` (also `final.verification`)
-with one of four values. `proved-exact`: proved equal for every input by the path-sum prover `qoptct.verify`;
-`proved-zx`: proved by PyZX; `checked-numeric`: only a numerical check (random states, or a floating-point
-comparison of the full matrices up to 10 qubits) — **this is not a proof**; `input-returned`: nothing better was
-found or nothing could be checked, the input is written. Only `proved-*` is called a proof anywhere in this
-project. With `--require-proof` (every mode, also `--fast` and the Qiskit plugin) a result without a proof is
-never returned. Without it, a unitary result that passed only the numerical check is still returned, labelled
-`checked-numeric` (this happens when the exact prover and PyZX give no answer in time, mostly above 10 qubits).
-Measurement-based outputs are proved by `qoptct.verify` or, when a proof is out of reach, re-checked by
-independent simulators over many sampled inputs and measurement outcomes (label `checked-numeric`).
-All labels mean equality **up to a global phase** (`up_to_global_phase: true`): this does not matter for a circuit
-that is run on its own, but it does when the result is used under a control (controlled version of the circuit).
+## What qoptct does
 
-Repository: <https://github.com/seglovmaksim695-creator/qopt>  · Version 0.9.0.dev0 (unreleased) · License Apache-2.0 (benchmark files: see `bench_qc/SOURCES.md`) · Author: Maksym Shchehlov
+* **Clifford+T circuits given as Toffoli networks** (Feynman `.qc`): fewer CX and T gates (`qoptct optimize`), in a unitary mode and in
+  measurement-based modes. This is where it is strongest (see "Measured results").
+* **Circuits with arbitrary rotation angles** (OpenQASM 2/3, Qiskit circuits; VQE, QAOA, QFT, chemistry): `qoptct rot optimize`,
+  `rot pauli`, and a Qiskit pass `QoptRotPass`. Gains are smaller and depend on the circuit family (see "Limitations").
+* **A checker for other compilers:** `qoptct check IN OUT` answers whether the output of Qiskit, TKET, PyZX, ... is equal to its input.
+* **Compilation for noisy IBM-like chips** (`qoptct hw`, experimental): better by a *model* of the chip, not measured on hardware.
+* **Exact provers** for circuits of other libraries (Qiskit adders, ProjectQ, Qualtran blocks, cryptographic building blocks): described
+  further below.
+
+**What is different from other optimizers:** a result is returned only after it was checked against the input, and the report says
+*how* (a label, table below). Only labels that start with `proved-` are proofs. Everything else is called a check, and there is a flag
+(`--require-proof`) that refuses it. When nothing better is found or nothing can be checked, the input is written back, and the label says so.
+All proofs are about equality **up to a global phase** (the report field `up_to_global_phase`); this does not matter for a circuit run on its
+own, but it does when the circuit is used under a control.
+
+## Quick start
+
+```bash
+pip install qoptct          # Python 3.11+; macOS or Linux. Optional extras: see "Installation"
+```
+
+**1. A Toffoli network (`.qc`) from the command line.** `bench_qc/tof_3.qc` is in the repository; the example script writes its own copy.
+
+```bash
+qoptct optimize bench_qc/tof_3.qc -o tof_3_opt.qc --fast --report report.json --require-proof
+qoptct prove tof_3_opt.qc bench_qc/tof_3.qc          # independent exact proof of the written file; exit code 0 = PROVED
+```
+
+On `tof_3` this gives 12 CX / 15 T instead of 18 / 21, label `proved-exact` (script: `docs/examples/example1_qc_optimize.py`).
+
+**2. A circuit with rotation angles (OpenQASM).**
+
+```bash
+qoptct rot optimize in.qasm -o out.qasm --report r.json    # merge rotations, cancel, fewer CX; output proved or the input is written (exit 2)
+qoptct rot pauli    in.qasm -o out.qasm --pauli-budget 120 # VQE / QAOA style circuits: re-synthesis of Pauli rotations (slower; up to minutes)
+qoptct check in.qasm other_compiler_out.qasm --eps 1e-10   # is another compiler's output equal to its input?
+```
+
+Script: `docs/examples/example2_rotations.py`. For OpenQASM 3 the standard reader `qiskit-qasm3-import` is required (installed with qoptct).
+
+**3. Inside Qiskit.**
+
+```python
+from qiskit import QuantumCircuit, transpile
+qc = QuantumCircuit(5); qc.ccx(0, 1, 4); qc.ccx(2, 4, 3); qc.ccx(0, 1, 4)
+basis = ["h", "x", "z", "s", "sdg", "t", "tdg", "cx"]
+out = transpile(qc, basis_gates=basis, optimization_level=3, init_method="qoptct", optimization_method="qoptct")
+```
+
+On this circuit the Qiskit level 3 result has 18 CX, the one with qoptct 12 CX. A part of a circuit is replaced only if the replacement is
+proved equal and strictly cheaper. For circuits with rotations use `from qoptct.qiskit_qopt import QoptRotPass`. Script:
+`docs/examples/example3_qiskit_plugin.py`. All three scripts were run in a fresh virtual environment with the built wheel.
+
+## Verification labels: what they mean and what they do not mean
+
+| label | where | it means | it does NOT mean |
+|---|---|---|---|
+| `proved-exact` | `optimize`, `prove`, Qiskit plugin, `rot *`, `check` (status `PROVED`) | The output is equal to the input for every input state, shown by an exact method (path sum over exact numbers, Pauli-frame normal form), up to a global phase. For OpenQASM files: for the circuit **as Qiskit reads the file**; angles are exact in our reading, and the report field `reader_discrepancy` bounds how far Qiskit's float reading is (at most 1e-9 rad in total for `fold` / `optimize`) | Not a certificate that an independent tool can re-check; not a statement about noise or hardware; not about the global phase unless the report says so; not that the input is a "good" circuit |
+| `proved-zx` | `optimize` | PyZX (ZX calculus) shows equality | We trust PyZX's implementation; same global-phase remark |
+| `proved-within-eps` (status `PROVED-WITHIN-EPS`) | `rot check`, `rot synth`, `rot optimize --blocks`, `QoptRotPass`, `check` | An exact twin of the circuit is proved equal to the reference, and a rigorous bound of the distance between the circuit and its twin (operator norm, minimum over a global phase) is at most eps; the bound is in the report (`epsilon`) | Not "exactly equal". Not an error budget for noise. A float angle such as `rz(pi/4)` is never exactly pi/4 for Qiskit, so many float circuits can only get this label |
+| `checked-qcec` | `qoptct hw` | MQT QCEC says "equivalent" with the qubit layout and the output permutation, up to 12 used qubits | **Not a proof**: QCEC computes in floating point with a tolerance of about 1e-8; an audit got "equivalent" for one extra `rz(1e-8)` |
+| `checked-numeric` | `optimize` (without `--require-proof`), `qoptct hw` | Random states (or a floating-point comparison of the matrices) agree up to a tolerance | **Not a proof**: an error below the tolerance, or one that random states do not see, is not found. The optimizer's check uses 2 random states, tolerance 1e-11; the hardware check 4 random product states, infidelity 1e-12, at most 24 qubits |
+| `unverified` | `qoptct hw` | Nothing could be checked, or QCEC and the numerical check disagree | Such a result is not written (exit code 3) unless `--allow-unverified` |
+| `input-returned` | `optimize` | Nothing better was found or nothing could be checked; the input itself is written | The input is not "proved optimal" |
+| status `REFUTED` / `UNKNOWN` | `prove`, `check` | REFUTED: a counterexample exists. UNKNOWN: neither proved nor refuted (time, width, unsupported input) | UNKNOWN is not a hint that the circuits are equal |
+
+`--require-proof` accepts `proved-*` only, in every mode. In the default `optimize` mode, without it, a result that passed only the numerical
+check is still returned, labelled `checked-numeric` (this happens when the exact prover and PyZX give no answer in time, mostly above 10
+qubits).
+
+## Measured results
+
+Everything below was measured by the project's own scripts and accepted after a sample was recounted independently; raw tables are in
+[`results/measurements/`](results/measurements/README.md) and `python scripts/check_measurements.py` recomputes the numbers from them.
+Outputs of other tools that could not be checked against their input are excluded from the sums (6 Qiskit O3 and 18 TKET outputs on the 141
+rotation circuits differed from their input). Times come from a busy Mac and are only indicative. We lose or tie in several places;
+those rows are in the table too.
+
+| circuit family | tools | result (sum of CX unless stated) | file |
+|---|---|---|---|
+| 24 Toffoli networks (Amy set), 0.8 | qoptct against the best of Qiskit, TKET, PyZX, BQSKit | qoptct had the fewest CX on 22 of 24 circuits (median 32 % fewer than the best other tool); T about equal to the best. 0.8 did not read circuits with arbitrary rotations: 58 of the 103 general circuits in that run | `B1/results.csv` |
+| 23 Amy circuits, `--fast` against default mode | qoptct `--fast`, default, Qiskit level 3 | default 1855 CX / 1683 T in 698 s CPU; `--fast` 1933 CX / 1687 T in 141 s CPU (4.2 % more CX, about 5 times faster); Qiskit level 3 2861 CX / 3076 T. All outputs proved (`proved-exact`) | `F2/amy_table.md` |
+| 42 QASMBench circuits | input / `rot optimize` / `rot optimize --blocks` / Qiskit O3 / TKET | 2423 / 2265 / **1340** / 1399 / 1365. Plain `rot optimize` is **worse** than Qiskit O3 and TKET here; `--blocks` is better on CX only: arbitrary rotations 2454 (O3 1680) and depth 2572 (O3 2293) are worse | `R6/summary.md` |
+| 48 MQT Bench circuits | same | 3185 / 3127 / **3083** / 3113 / 3101 (small differences); rotations: `rot optimize` 1647 (O3 2079, TKET 1872), T-like gates 10 (O3 650) | `R6/summary.md` |
+| 28 VQE / QAOA / QNN circuits | input / `rot pauli` / Qiskit O3 / Litinski + O3 (checked by all but TKET) | 1908 / **993** / 1890 / 5557. `rot pauli` has fewer CX than O3 on 12 circuits, equal on 16, more on 0. No gain on QNN, `vqe_real_amp`, `vqe_su2`; depth can grow (qaoa_30: 207 to 684); up to 313 s per circuit; rotation count does not change | `R7/summary.md` |
+| 18 of these, with TKET | `rot pauli` / TKET | 763 / 1506 | `R7/summary.md` |
+| 327 outputs of Qiskit O1-O3, TKET, PyZX | `qoptct check`, eps 1e-12, 30 s each | 105 PROVED, 163 PROVED-WITHIN-EPS, 6 REFUTED, 53 UNKNOWN; median 0.04 s | `V12/tables.md` |
+| 28 circuits on three fake IBM chips | `qoptct hw` (scouting run) against the best of 10 Qiskit O3 seeds and TKET, by the model fidelity that `qoptct hw` itself maximises | wins / ties / losses: 27/1/0 (torino), 28/0/0 (sherbrooke), 23/1/4 (kolkata); a prototype relocation gave 24/4/0 on kolkata. A later run gave the competitors the same region polish and the advantage shrank; those numbers were not independently recounted and are not repeated here | `HW1/tables.md` |
+
+Reading the table honestly: the Toffoli-network results (Amy set) are the strong ones, and they are the only ones with a head-to-head
+win over the best other tool by a wide margin. On circuits with free rotation angles qoptct is on par with Qiskit O3 and TKET in general and
+better on selected families (VQE with entangling layers, some QASMBench circuits with `--blocks`). The hardware rows measure a model, and the one
+real-chip experiment (4 small circuits, ibm_kingston) was a draw by its pre-set criterion (see "Check on a real chip" below).
+The full table of 23 benchmarks in three cost models and the comparison with nine tools are further below
+([`results/TABLE.md`](results/TABLE.md), [`results/COMPARISON.md`](results/COMPARISON.md)).
 
 ## Installation
 
@@ -35,7 +117,7 @@ pip install "qoptct[qualtran]"  # optional: + Qualtran 0.7.0 and z3-solver for `
 pip install "qoptct[projectq]"  # optional: + ProjectQ 0.8.0 for `qoptct projectq`
 ```
 
-Dependencies: numpy, qiskit ≥ 2.0, pyzx. PyTorch is needed only for `--net`; without it every other mode works
+Dependencies: numpy, qiskit ≥ 2.0, pyzx, qiskit-qasm3-import (the standard reader of OpenQASM 3, needed for PROVED on OpenQASM 3 files). PyTorch is needed only for `--net`; without it every other mode works
 and `--net` stops with a message that says what to install.
 
 From the repository (to run the tests, the benchmarks and the scripts):
@@ -68,7 +150,7 @@ Python: `import qoptct; names, ref, best, how = qoptct.optimize("X.qc")`.
 | option | meaning |
 |---|---|
 | `--mode cx` (default) | unitary output, minimum CX; checked against the input (report field `verification`), otherwise the input is returned. Written as `.qc`, or as OpenQASM 3 if the `-o` file name ends in `.qasm` |
-| `--fast` | the fast unitary search of 0.9 (see "Speed modes"): the same output for the same input on any machine load (unless an emergency wall-clock cap fires, e.g. the process is suspended for longer than 6 x the budget; the report then says `fast.reproducible: false`) |
+| `--fast` | the fast unitary search of 0.10 (see "Speed modes"): the same output for the same input on any machine load (unless an emergency wall-clock cap fires, e.g. the process is suspended for longer than 6 x the budget; the report then says `fast.reproducible: false`) |
 | `--fast-sec S` | work budget of `--fast` (default 8 model seconds; not the wall clock) |
 | `--fast-clock` | `--fast` with the budget counted by the wall clock (0.8-dev behaviour: the result depends on the load) |
 | `--mode balanced` | measurement-based output (OpenQASM 3) with lower T and CX ≤ `--cx-factor` (1.5) × unitary CX, if one is found and verified |
@@ -104,18 +186,18 @@ malformed circuit, unknown gate, undeclared wire, missing output directory), rep
 stderr. `qoptct prove`: 0 PROVED, 1 REFUTED, 2 UNKNOWN, 3 usage or input error (an input error is never reported as
 REFUTED). `python -m qoptct.verify` uses the same codes.
 
-## Speed modes (new in 0.9)
+## Speed modes (new in 0.10)
 
 | mode | what it does | 23 Amy benchmarks (`bench_qc`), sum | when to use it |
 |---|---|---|---|
 | `--fast` | a cheap subset of the portfolio (best gain per second first), the exact prover first, no CX post-pass; budget `--fast-sec 8` in *work* seconds, so the same input gives the same output (byte for byte) on an idle and on a loaded machine (emergency wall-clock cap: 6 x the budget; if it fires, `fast.reproducible: false`) | CX 1933, T 1687, 141 s CPU in total (at most ~35 s per circuit on a loaded Mac) | default for the Qiskit plugin and for interactive use |
 | default (`--mode cx`) | all 13 programs of the portfolio (120 s each at most), the exact prover, then the CX post-pass | CX 1855, T 1683, 698 s CPU | when time does not matter |
-| `--deep` | not implemented in 0.9 (planned: the default mode with the programs in parallel and repetition until no gain) | - | - |
+| `--deep` | not implemented in 0.10 (planned: the default mode with the programs in parallel and repetition until no gain) | - | - |
 | `--fast --fast-clock` | `--fast` with the budget counted by the wall clock (the result depends on the load) | CX 1951, T 1687, 113 s | only to reproduce 0.8-dev numbers |
 | Qiskit `optimization_level=3` (for comparison) | `transpile` to Clifford+T | CX 2861, T 3076 | - |
 
 Every one of these 23 results was checked against its input independently of qoptct (Qiskit `Operator` up to 12 qubits, MQT QCEC
-or `qoptct prove` above) and carries the label `proved-exact` in its report. The numbers come from `work/F2/scripts/summarize.py`; times are CPU
+or `qoptct prove` above) and carries the label `proved-exact` in its report. The numbers come from [`results/measurements/F2/amy_table.md`](results/measurements/F2/amy_table.md) (recomputed by `scripts/check_measurements.py`); times are CPU
 seconds on a busy 10-core Mac and vary by about 15 %; the CX and T counts of `--fast` do not vary. `--fast` is not better than the default mode:
 it gives up 4.2 % of CX (and nothing in T) for a run about 5 times shorter; on one circuit (`qcla_com_7`) 9 CX more, on `mod5_4` 3 CX more.
 Above ~100 qubits and 10^4 gates neither mode may be able to prove a result; then the input is returned (`verification: input-returned`).
@@ -157,7 +239,7 @@ The prover runs in its own process (`python -m qoptct.verify._worker`), so it ca
 `if __name__ == "__main__":` guard and from the Qiskit plugin. `QoptPass(cxpass=True)` also applies the CX post-pass
 to every optimized run (a post-pass result is used only if it is proven equal again).
 
-### What PROVED means for an OpenQASM file (0.9)
+### What PROVED means for an OpenQASM file (0.10)
 
 `qoptct prove`, `kprove`, `aprove`, `dyadic prove` and `rot fold` say PROVED only about **the content of the file named on
 the command line, read the way Qiskit reads it** (`qiskit.qasm3` / `qiskit.qasm2`; for angle-free files with conditions such as
@@ -333,11 +415,10 @@ The portfolio keeps the Qiskit candidate wherever the qoptct one is worse by the
 than Qiskit level 3 by that metric. All fidelity numbers are model estimates from the chip model and a calibration
 snapshot (fake backends); only the small real-chip check below was measured. Check against real runs: on 8 real IBM jobs (ibm_fez, ibm_marrakesh; 286 result rows, one calibration snapshot per chip) the calibration estimate understated the error by a factor of about 1.6 (1.6-1.7 for the models compared). As a tool for a preliminary choice between variants it is useful: it ordered 93.7 % of the distinguishable pairs correctly (100 % on Fez, 76.4 % on Marrakesh, where only 6 tasks were available). The absolute fidelity numbers must not be trusted. A fitted correction factor exists but did not pass the accuracy criterion and is not built into the code.
 
-### Hardware mode in 0.11: what "better" means, and how it is checked
+### Hardware mode in 0.10: what "better" means, and how it is checked
 
 **Default is the fast mode** (`qoptct hw IN.qasm`, `compile_hw(qc, backend)`): a reproducible work budget instead of the clock
-(Qiskit O3 on 3 seeds, a router search of 4 model seconds per logical variant, qoptct's logical step in its own fast mode); the
-median time per circuit was 7-11 s on a busy Mac (benchmark below, including the check). The same input gives the same circuit
+(Qiskit O3 on 3 seeds, a router search of 4 model seconds per logical variant, qoptct's logical step in its own fast mode). The same input gives the same circuit
 (`HwResult.reproducible`, `reproducible: true` in the report); an emergency wall-clock cap (router, region search, logical step)
 sets it to `false`. `--deep` (`mode="deep"`) keeps the old wall-clock budgets (5 seeds, 20 s per variant, 60 s logical step).
 
@@ -346,7 +427,7 @@ output permutation* (ancilla qubits that carry no logical qubit must start and e
 
 | label (`HwResult.verification`) | meaning |
 |---|---|
-| `checked-qcec` | MQT QCEC (decision diagrams / ZX) says equivalent, up to a global phase, up to 12 used qubits; ECR/CZ/SX/RZ are first rewritten exactly to {u, cx, swap}, because QCEC does not know ECR. **Not a proof**: QCEC computes in floating point with a tolerance of about 1e-8 per angle; the audit AUD5 got "equivalent" for one extra `rz(1e-8)` (true distance 5e-9) and for 24000 nearly cancelling rotations (true distance 3.6e-8). Until 0.10 this label was called `proved-qcec` |
+| `checked-qcec` | MQT QCEC (decision diagrams / ZX) says equivalent, up to a global phase, up to 12 used qubits; ECR/CZ/SX/RZ are first rewritten exactly to {u, cx, swap}, because QCEC does not know ECR. **Not a proof**: QCEC computes in floating point with a tolerance of about 1e-8 per angle; the audit AUD5 got "equivalent" for one extra `rz(1e-8)` (true distance 5e-9) and for 24000 nearly cancelling rotations (true distance 3.6e-8). In development versions (never released) this label was called `proved-qcec` |
 | `checked-numeric` | QCEC gave no answer or more than 12 used qubits: 4 random product states on the used qubits (up to 24, double precision), each must give 1 - \|<a\|b>\| <= 1e-12 (state distance about 1.4e-6; rounding gives about 1e-15 per circuit, so the margin is 1e3). A numerical check, **not** a proof: an error below about 1e-6 (an extra `rz(1e-6)` has infidelity 2.5e-13) is not seen |
 | `unverified` | nothing could be checked, **or QCEC said "not equivalent" while the numerical check passed** (the two checks disagree; seen on random circuits with 4000 gates): **no result is returned** (exit code 3), unless `--allow-unverified` (then the Qiskit result, exit 2) |
 
@@ -358,32 +439,12 @@ estimate is optimistic. qoptct maximises exactly this number (it is the objectiv
 metric that qoptct optimises itself; the number of two-qubit gates, the two-qubit depth and the duration are by-products and are
 reported separately. Nothing was run on IBM.
 
-**Fair comparison.** Qiskit O3 (10 seeds, best by the model fidelity) and TKET (pytket-qiskit's default IBM pass, levels 2 and 3) are
-shown twice: as they come, and with the same region polish that qoptct uses (`relocate`: the circuit is moved to the isomorphic
-region of the chip with the best exact expected fidelity; the competitors get it for every seed / level). Circuits: the 28 circuits of
-the earlier measurement, chosen before any run (12 Amy benchmarks, 16 MQT Bench 2.4.0). Chips: `fake_kolkata` (CX), `fake_torino` (CZ),
-`fake_sherbrooke` and `fake_brisbane` (ECR; two different calibration snapshots of the same chip family). Win = more than 1 %
-higher model fidelity (for 2q gates, depth, duration: strictly smaller). Rows that were not verified are excluded.
-
-| chip (snapshot) | competitors | model fidelity W/T/L (median ours/best other) | 2q gates W/T/L (median) | 2q depth W/T/L (median) | duration W/T/L (median) | time of qoptct per circuit, median / max s |
-|---|---|---|---|---|---|---|
-| kolkata | Qiskit O3 x10, TKET as they come | 25/3/0 (1.35) | 23/4/1 (0.76) | 24/3/1 (0.75) | 25/1/2 (0.78) | 7.6 / 79 |
-| kolkata | Qiskit O3 x10, TKET + same region polish | 24/4/0 (1.26) | 22/5/1 (0.81) | 23/5/0 (0.74) | 19/4/5 (0.88) | 7.6 / 79 |
-| torino | Qiskit O3 x10, TKET as they come | 28/0/0 (1.30) | 23/4/1 (0.78) | 23/1/4 (0.78) | 23/0/5 (0.76) | 7.0 / 96 |
-| torino | Qiskit O3 x10, TKET + same region polish | 25/2/1 (1.15) | 24/3/1 (0.80) | 24/1/3 (0.78) | 22/1/5 (0.78) | 7.0 / 96 |
-| sherbrooke | Qiskit O3 x10, TKET as they come | 28/0/0 (1.79) | 24/3/1 (0.77) | 23/3/2 (0.72) | 24/0/4 (0.76) | 10.5 / 120 |
-| sherbrooke | Qiskit O3 x10, TKET + same region polish | 24/2/2 (1.27) | 22/2/4 (0.81) | 22/2/4 (0.75) | 23/0/5 (0.78) | 10.5 / 120 |
-| brisbane | Qiskit O3 x10, TKET as they come | 28/0/0 (1.69) | 24/3/1 (0.77) | 25/2/1 (0.76) | 26/0/2 (0.78) | 11.2 / 84 |
-| brisbane | Qiskit O3 x10, TKET + same region polish | 24/3/1 (1.40) | 22/3/3 (0.77) | 22/4/2 (0.73) | 23/2/3 (0.74) | 11.2 / 84 |
-
-W/T/L = qoptct wins / ties / loses over the 28 circuits (rows that could not be verified are excluded: TKET on graphstate_16 / torino). Ratio < 1 is better for gates, depth and duration; > 1 for fidelity. The time column includes the equivalence check and was measured on a busy Mac (load 5-10); the maximum comes from the circuits with 500-800 two-qubit gates (grover_6, qwalk_5, randomcircuit_10), where the logical step hit its wall cap and the result is flagged not reproducible.
-
-**Where qoptct loses** (details in `work/HW2/tables.md`): `randomcircuit_10` and `vqe_two_local_6` (a few more two-qubit gates than the best competitor with the polish), `qwalk_5` and `csla_mux_3` on some snapshots, `wstate_16` / `mod5_4` in duration on some chips. With the polish the fidelity advantage shrinks from a median of 1.3-1.8 to 1.15-1.40: part of the earlier advantage was the region choice, which the competitors did not have.
-
-Reproducibility check: 7 circuits compiled twice gave identical circuits (`work/HW2/logs/repro.txt`).
-
-Repeat: `PYTHONPATH=work/HW2/repo:work/HW2 python work/HW2/hw2_bench.py fake_kolkata results/kolkata`, then `python work/HW2/analyze.py kolkata torino sherbrooke brisbane`
-(raw data, settings and per-circuit tables: `work/HW2/`).
+**What was measured, and what is not repeated here.** The accepted measurement is the scouting run on three fake chips against the best of
+10 Qiskit O3 seeds and TKET (table "Measured results" above, `results/measurements/HW1/tables.md`). A later run (HW2) gave the competitors
+the same final region polish that qoptct uses (the circuit is moved to the best-calibrated isomorphic region of the chip); the fidelity advantage
+became clearly smaller, because part of the earlier advantage was the region choice. The per-chip tables of that run were not independently
+recounted, so their numbers are not quoted in this README. qoptct loses or ties on some circuits (for example `randomcircuit_10`,
+`vqe_two_local_6`, `qwalk_5`). Compare with your own circuits and chip before relying on the model.
 
 Results on 76 algorithmic circuits (4-30 qubits), methods, the comparison with Qiskit level 3 and tket, the noisy
 simulation and the limitations are in [`docs/HW.md`](docs/HW.md). Those gains are model figures (fake backends); on a
@@ -659,7 +720,7 @@ registries and `qoptct results` state: Qiskit `comparator-gate` (n = 16, no cana
 Qiskit `modular-adder-gate` (canaries at n = 32; some mutants at n = 256 exceed the memory limit of the prover).  Overview, assumptions and
 reproduction commands: [`docs/FOREIGN.md`](docs/FOREIGN.md); details in `docs/QISKIT.md`, `PROJECTQ.md`, `DYADIC.md`, `AUTO.md`, `LOOP.md`.
 
-### `rot optimize` and `QoptRotPass` (R4, merged in M4)
+### `rot optimize` and `QoptRotPass`
 
 ```
 qoptct rot optimize IN.qasm -o OUT.qasm [--report r.json] [--no-cx]
@@ -669,7 +730,7 @@ In Qiskit: `QoptRotPass(max_eps="1e-12", require_proof=True)`.  After `run`, `la
 (total bound 0) or `proved-within-eps` and `last["epsilon"]` is the rigorous total bound (operator norm, up to a global phase,
 summed over the replaced runs); a run whose bound would push the total above `max_eps`, or that has no strict bound, is not replaced.
 
-### `rot pauli`: Pauli-rotation resynthesis (R7, in development)
+### `rot pauli`: Pauli-rotation resynthesis
 
 ```
 qoptct rot pauli IN.qasm -o OUT.qasm [--report r.json] [--pauli-budget 120]
@@ -683,7 +744,7 @@ standard-reader checks as `rot optimize`.  It is used only if it has strictly fe
 otherwise that result is written (report `stage`: pauli | optimize-full | optimize-fold-only | none).  The number of rotations
 does not change (on VQE / QAOA / QNN no two rotations merge); the gain is in CX, the depth often grows.
 
-### PROVED-WITHIN-EPS: `rot check` and `rot synth` (0.10, in development)
+### PROVED-WITHIN-EPS: `rot check` and `rot synth`
 
 ```
 qoptct rot check IN.qasm OUT.qasm --eps 1e-14     # float output of another compiler (e.g. Qiskit O3) against its input
@@ -704,7 +765,7 @@ For `rot check` there is a second way to the same status: the Pauli-frame normal
 is written exactly as a Clifford times a product of Pauli rotations) proves that both circuits have the same Clifford and the
 same Pauli rotations in the same order, and the differences of the rotation angles are bounded rigorously and added to the bound.
 This handles foreign outputs whose H / CX skeleton was rewritten (Qiskit O3 on amplitude estimation).  `rot synth` uses only
-exact twins.  Measured on the 21 numeric MQT Bench circuits of R1 (5 and 8 qubits): see `work/FIX5/REPORT_FIX5_RU.md` (after FIX5 the numbers differ from the first measurement because of the reading discrepancy).
+exact twins. 
 
 What it does **not** mean: not "exactly equal" (that is PROVED; a bound of 0 gives PROVED); not a statement about the global
 phase; not about noise or hardware.  The floats that choose the twin (`rot check`: each float of OUT is matched to the nearest
@@ -775,21 +836,50 @@ and start in |0>.
 
 ## Limitations
 
-* Not every result is proven: when the exact prover ends UNKNOWN (deep classical logic such as hwb, very wide
-  circuits), measurement-based results rely on sampled checks (many random inputs and measurement outcomes); the
-  report's `final.check` / `final.proof` say which. Use `--require-proof` (modules) or `qoptct prove` to insist on a
-  proof. Unitary results ≤ 10 qubits are proven exactly; larger ones rely on PyZX, a numerical check (≤ 26 qubits)
-  or the exact path-sum prover of `qoptct.verify`.
-* Above 22 qubits in total only the module results (arith, bandc, gf2m, cxpass) are available in the
-  measurement-based modes; the older H-gadget and AND stages need the state-vector check and are skipped there.
-* The neural models were trained on random circuits of 2–4 qubits; `--net` gives small gains (≈ 1–2 % CX).
-* Runtime: unitary mode takes seconds for small circuits and up to an hour for the largest benchmarks; the
-  measurement-based modes take minutes (with the optional modules up to `--budget` seconds more). Several rewriting programs have internal time limits, so results can
-  depend on machine speed.
-* Some numbers in `results/` come from longer development searches than a single default run (column `source`
-  in `results/TABLE.md`); a default run may give slightly worse points.
-* The hand-made clean-model constructions (`contrib/c1/best_clean`) apply only to the exact benchmark files.
+What qoptct does not do, or does worse than other tools. The first group matters most when you decide whether to use it.
+
+**Where it is not better**
+* **Circuits with free rotation angles** (VQE, QAOA, QNN, most QASMBench / MQT Bench circuits): plain `rot optimize` has more CX than Qiskit O3
+  and TKET on the 42 QASMBench circuits (2265 against 1399 and 1365); `rot optimize --blocks` closes the gap in CX (1340) but gives more
+  rotations and more depth than O3 there. `rot pauli` gives fewer CX than O3 on 12 of 28 VQE / QAOA / QNN circuits, equal on 16, and nothing on QNN,
+  `vqe_real_amp` and `vqe_su2`; the depth can grow strongly (qaoa_30: 207 to 684) and a run can take up to 313 s. The number of rotations
+  and T gates is not reduced on MQT Bench by `rot pauli`. `--blocks` is not the default.
+* **Depth** is not a target of qoptct (it minimizes CX and T). On 90 rotation circuits `rot optimize` raised the total depth from 7148 to 8101
+  (`results/measurements/R4/summary.md`), `rot pauli` can raise it strongly, while `rot optimize --blocks` lowered it from 6825 to 5407 on its
+  own set of 90 (`R6/summary.md`).
+* **Toffoli networks** are the strong case, but the shipped best results (`results/`) partly come from longer development searches than one
+  default run, and the hand-made clean-model constructions (`contrib/c1/best_clean`) apply only to the exact benchmark files.
+
+**What the labels cannot give you**
+* Not every result is proved. In the default `optimize` mode a result that passed only a numerical check is returned with the label
+  `checked-numeric` (mostly above 10 qubits, when the exact prover and PyZX are out of time); use `--require-proof` to refuse it.
+  Measurement-based results above the reach of the exact prover rely on sampled checks (the report's `final.check` / `final.proof` say which).
+* Hardware mode: **no** label is a proof (`checked-qcec`, `checked-numeric`); `--require-proof` therefore always fails there, use
+  `--require-qcec` if you accept QCEC's tolerance of about 1e-8. All "better" statements in hardware mode are about a **model** of the chip
+  (a calibration snapshot of a fake backend); the one real-chip experiment (4 small circuits, ibm_kingston) was a draw by its pre-set
+  criterion, and the model's absolute fidelity numbers were too optimistic (see "Check on a real chip"). Nothing is ever submitted to IBM
+  by qoptct itself.
+* A float angle written by another tool is almost never exactly `pi * p / 2^k`, so `qoptct check` mostly answers `PROVED-WITHIN-EPS` for
+  float circuits; its default `--eps` is 1e-12. On the 327 outputs of Qiskit, TKET and PyZX that we checked, 53 ended `UNKNOWN`, and the exact
+  proof of an output whose structure was rewritten a lot (for example by Qiskit O3 on amplitude estimation) is slow or fails. Qiskit O3 on a
+  16-qubit QFT returned a circuit at distance 2.4e-5 from its input (it seems to drop very small rotations; whether Qiskit documents this was
+  not checked); `qoptct check` does not call such an output equal at eps 1e-12.
+* All proofs are up to a global phase. A PROVED answer about an OpenQASM file is about the circuit that Qiskit reads from the file (see
+  "What PROVED means for an OpenQASM file"); it needs `qiskit-qasm3-import` for OpenQASM 3. Expressions with functions (`sin`, `sqrt`, ...),
+  division by pi and numbers above 2^20 are refused (UNKNOWN). Circuits with measurements, conditions or control flow are walls for `rot` and
+  for the Qiskit rotation pass.
+
+**Size and time**
+* Runtime: the unitary default mode takes seconds for small circuits and up to an hour for the largest benchmarks; `--fast` is about five
+  times shorter and gives 4.2 % more CX on the 23 Amy circuits. The measurement-based modes take minutes. Several rewriting programs have
+  internal time limits, so results of the default (not `--fast`) mode can depend on machine speed; `--fast` is reproducible except when an
+  emergency wall-clock cap fires (the report then says `reproducible: false`).
+* Above about 100 qubits and 10^4 gates neither mode may be able to prove a result; then the input is returned.
+* Above 22 qubits in total only the module results (arith, bandc, gf2m, cxpass) are available in the measurement-based modes.
+* The neural models were trained on random circuits of 2 to 4 qubits; `--net` gives small gains (about 1 to 2 % CX).
 * hwb6 is not included (license of the benchmark file).
+* The Qiskit passes leave a user-defined gate alone even if it has a standard name (`t`, `cx`, ...), because it may not be the library gate
+  (fix of a 0.8.0 bug, see CHANGELOG); such gates are therefore not optimized.
 
 ## Citation
 

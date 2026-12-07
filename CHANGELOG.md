@@ -62,8 +62,9 @@ certificate trusted a gate by its name (AUD6, H2) and `check --perm` appended a 
 ### Changed
 * The Qiskit plugin uses `--fast` by default and replaces a part only with a proof (`require_proof=True`).
 * The exact prover is tried first for every circuit size, also up to 10 qubits (before only a floating-point matrix comparison).
-* `checked-numeric` is stricter: 1 - |<a|b>| <= 1e-12 on 4 random states (before: |abs - 1| <= 1e-6 on 2); the limit is 24 used qubits
-  (before 26; no single precision above 24).
+* Hardware mode: `checked-numeric` is stricter: 1 - |<a|b>| <= 1e-12 on 4 random product states of the used qubits, at most 24 used
+  qubits (before: |abs - 1| <= 1e-6 on 2 states, single precision above 24 qubits, limit 26). The numerical check of the unitary mode of
+  `optimize` is unchanged (2 random states, tolerance 1e-11, or a full matrix comparison up to 10 qubits); it is never called a proof.
 * `rot check` / `rot synth` / `dyadic prove` reports carry `reader_discrepancy`: the difference between our exact reading and Qiskit's
   float reading is part of the bound. `PROVED (exact)` only when it is 0.
 * The memory cap of module children counts the whole process tree (a 202-qubit adder had grown to 2-3 GB under the old cap).
