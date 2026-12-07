@@ -82,7 +82,13 @@ def test_formal_ancilla_must_return_to_zero_but_may_be_a_control():
     ctrl = QuantumCircuit(3)
     ctrl.cx(1, 2)                       # controlled by an ancilla in |0>: the identity on the allowed inputs
     ctrl.compose(comp, inplace=True)
-    assert F.verify_formal(qc, ctrl, [0, 2], [0, 2]) == (True, "checked-qcec")
+    # U1: this case used to be flaky (QCEC's simulation checker sometimes won the race and said "not_equivalent" for this
+    # CORRECT circuit: 29/40 checked-qcec, 11/40 unverified in the coordinator's measurement).  It is deterministic now:
+    # a fixed seed, and a "not_equivalent" is re-asked of the exact alternating checker.  The requirement for WRONG
+    # circuits is unchanged and is repeated here: always refuted.
+    for _ in range(12):
+        assert F.verify_formal(qc, ctrl, [0, 2], [0, 2]) == (True, "checked-qcec")
+        assert F.verify_formal(qc, dirty, [0, 2], [0, 2]) == (False, "refuted")
     # the output permutation: the same circuit followed by a swap, with the maps saying so
     sw = comp.copy()
     sw.swap(0, 2)

@@ -31,6 +31,7 @@ from .check import _compact, verify_compiled
 
 CHECKED_QCEC = "checked-qcec"
 BASIS = ["u", "cx", "swap"]
+QCEC_SEED = 20261207   # fixed seed of the QCEC simulation checker (0 would mean: new random stimuli on every call)
 
 
 def _unroll(circ):
@@ -69,8 +70,13 @@ def build_pair(logical, comp, init_map, final_map):
     return A, B, src, k
 
 
-def qcec_equivalence(A, B, src, k, timeout=60.0):
-    """QCEC verdict string for the pair of :func:`build_pair`: 'equivalent' | 'not_equivalent' | other."""
+def qcec_equivalence(A, B, src, k, timeout=60.0, method="auto"):
+    """QCEC verdict string for the pair of :func:`build_pair`: 'equivalent' | 'not_equivalent' | other.
+
+    ``method="auto"`` is QCEC's default portfolio (checkers race in parallel threads; the simulation checker draws random
+    stimuli, here from the fixed seed ``QCEC_SEED``).  ``method="alternating"`` is the exact decision-diagram checker alone
+    (no random stimuli, no race): the same answer on every call.
+    """
     import mqt.core as mc
     from mqt import qcec
     a, b = mc.load(_unroll(A)), mc.load(_unroll(B))
@@ -78,7 +84,7 @@ def qcec_equivalence(A, B, src, k, timeout=60.0):
         if q not in src:
             a.set_circuit_qubit_ancillary(q)
             b.set_circuit_qubit_ancillary(q)
-    r = qcec.verify(a, b, timeout=timeout)
+    r = qcec.verify(a, b, timeout=timeout, seed=QCEC_SEED, method=method)
     return str(r.equivalence).rsplit(".", 1)[-1]
 
 
@@ -97,6 +103,26 @@ def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.
             verdict = qcec_equivalence(A, B, src, k, timeout)
         except Exception as e:  # QCEC missing or failing: fall back, never claim a proof
             verdict = "error:" + type(e).__name__
+        if verdict == "not_equivalent" and numeric_fallback:
+            # FLAKY-test fix (U1): in the default portfolio the simulation checker can win the race and say "not_equivalent"
+            # for a CORRECT circuit (seen: an ancilla used as a control; with the fixed seed it says so on every call, it
+            # does not respect the ancilla constraint).  A "not_equivalent" is therefore asked once more of the exact
+            # alternating checker alone, which gives the same answer on every call.  If it says "equivalent", the
+            # numerical check must still pass (so a wrong circuit stays refuted); if it has no answer, the first verdict stands.
+            try:
+                v2 = qcec_equivalence(A, B, src, k, timeout, method="alternating")
+            except Exception as e:
+                v2 = "error:" + type(e).__name__
+            if v2 in ("equivalent", "equivalent_up_to_global_phase"):
+                try:
+                    rn2 = verify_compiled(logical, comp, init_map, final_map, max_qubits=max_numeric_qubits)
+                except RuntimeError:
+                    rn2 = None
+                if rn2 is True:
+                    return True, CHECKED_QCEC
+                if rn2 is False:
+                    return False, "refuted"
+                return None, "unverified"
         if verdict in ("equivalent", "equivalent_up_to_global_phase"):
             return True, CHECKED_QCEC
         if verdict == "not_equivalent":
