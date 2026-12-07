@@ -273,11 +273,15 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
         except SynthFailed:
             pass
         best = None
+        # objective cx: the search of R7 (CX only, no depth in any comparison) runs first, so that the result cannot have more CX
+        # than before; then the depth-aware search; the final choice is by key (CX, depth, rotations)
+        keys = (None, kf) if objective == 'cx' else (kf,)
         for start in starts:
-            cur = pauli_optimize_rounds(n, start, budget=pauli_budget / len(starts), post=light, final=light, key=kf)
-            cur = optimize_prims(n, cur)
-            if best is None or key(cur) < key(best):
-                best = cur
+            for sk in keys:
+                cur = pauli_optimize_rounds(n, start, budget=pauli_budget / len(starts), post=light, final=light, key=sk)
+                cur = optimize_prims(n, cur)
+                if best is None or key(cur) < key(best):
+                    best = cur
         return best
     o_text, o_rep = optimize_text(text, version_out, budget, exact, objective=objective)
     cands = {}
