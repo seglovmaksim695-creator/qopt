@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from qiskit import QuantumCircuit, transpile
 
 from .device import Device
+from ..rot.qasm import _special_kind as _kind, std_name as _std
 from .metrics import analyze
 from .check import verify_compiled, maps_from_transpiled
 from .formal import verify_formal, is_proof
@@ -78,13 +79,13 @@ def flatten(qc):
     def rec_top(circ):
         for ins in circ.data:
             op = ins.operation
-            if op.name in ("barrier", "delay"):
+            if _kind(op) in ("barrier", "delay"):
                 continue
-            if ins.clbits or op.name in ("measure", "reset") or getattr(op, "condition", None) is not None:
+            if ins.clbits or _kind(op) in ("measure", "reset") or getattr(op, "condition", None) is not None:
                 raise ValueError("compile_hw needs a unitary circuit (no measurements / classical control); "
                                  "remove final measurements first (QuantumCircuit.remove_final_measurements)")
             qs = [wire[circ.find_bit(q).index] for q in ins.qubits]
-            if op.name == "swap":
+            if _std(op) == "swap":
                 a, b = (circ.find_bit(q).index for q in ins.qubits)
                 wire[a], wire[b] = wire[b], wire[a]
                 continue
@@ -99,7 +100,7 @@ def flatten(qc):
 def _expand(circ, qmap, out):
     for ins in circ.data:
         op = ins.operation
-        if op.name in ("barrier", "delay"):
+        if _kind(op) in ("barrier", "delay"):
             continue
         qs = [qmap[circ.find_bit(q).index] for q in ins.qubits]
         if op.num_qubits <= 2:
@@ -487,7 +488,7 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
     use_fast_qopt = fast and qopt_seconds is None
     if qopt_seconds is None:
         qopt_seconds = FAST_QOPT_CAP if fast else 60.0   # fast: only an emergency cap, the work budget is FAST_QOPT_WORK
-    if qc.num_clbits and any(i.operation.name == "measure" for i in qc.data):
+    if qc.num_clbits and any(_kind(i.operation) == "measure" for i in qc.data):
         qc = qc.remove_final_measurements(inplace=False)
     strategies = set(strategies or ("qiskit", "qopt+qiskit", "hw", "qopt+hw"))
     cands = []

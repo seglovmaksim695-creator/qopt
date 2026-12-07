@@ -45,11 +45,17 @@ MULTI = {"cx", "cz", "ccx", "ccz"}
 PHASE_MAX_QUBITS = 10
 
 
+def _gname(op):
+    """Library name of `op` by its CLASS (never by op.name: a user Gate('t') with another definition is not T), else None."""
+    from .rot.qasm import std_name
+    return std_name(op)
+
+
 def to_hl(qc):
     """Toffoli-level gate list [(name, (qubit indices))] of `qc`, or None if it contains anything else."""
     hl = []
     for ins in qc.data:
-        g = ins.operation.name
+        g = _gname(ins.operation)
         if g not in SUP or ins.clbits or getattr(ins.operation, "params", None):
             return None
         hl.append((g, tuple(qc.find_bit(q).index for q in ins.qubits)))
@@ -65,7 +71,7 @@ def from_low(n, c):
 
 def _supported(ins):
     op = ins.operation
-    return (op.name in SUP and not ins.clbits and not getattr(op, "params", None)
+    return (_gname(op) in SUP and not ins.clbits and not getattr(op, "params", None)
             and getattr(op, "condition", None) is None)
 
 
@@ -140,7 +146,7 @@ class QoptPass(TransformationPass):
                 cur = []
         if cur:
             runs.append(cur)
-        cand = [r for r in runs if isinstance(r, list) and sum(i.operation.name in MULTI for i in r) >= self.min_multi]
+        cand = [r for r in runs if isinstance(r, list) and sum(_gname(i.operation) in MULTI for i in r) >= self.min_multi]
         if not cand:
             self.last = {"skipped": "no Clifford+T part with multi-qubit gates", "runs": 0, "replaced": 0,
                          "verified": False}
@@ -180,7 +186,7 @@ class QoptPass(TransformationPass):
         """Optimized replacement [(name, (Qubit, ...))] and global-phase correction for one run, or None."""
         qubits = sorted({q for ins in run for q in ins.qubits}, key=lambda q: qc.find_bit(q).index)
         loc = {q: i for i, q in enumerate(qubits)}
-        hl = [(ins.operation.name, tuple(loc[q] for q in ins.qubits)) for ins in run]
+        hl = [(_gname(ins.operation), tuple(loc[q] for q in ins.qubits)) for ins in run]
         n = len(qubits)
         names = [str(i) for i in range(n)]
         import tempfile, shutil, os
@@ -387,14 +393,13 @@ class QoptRotPass(TransformationPass):
 
     @staticmethod
     def _ok(ins):
-        from .rot.qasm import GATES, ALIASES
+        from .rot.qasm import GATES, _special_kind, std_name
         op = ins.operation
         if ins.clbits or getattr(op, "condition", None) is not None or getattr(op, "blocks", None):
             return False
-        nm = ALIASES.get(op.name, op.name)
-        if nm == "global_phase":
+        if _special_kind(op) == "global_phase":
             return True
-        return nm in GATES
+        return std_name(op) in GATES      # by exact Qiskit class; a user gate is a wall (never trusted by name)
 
     def run(self, dag):
         from fractions import Fraction

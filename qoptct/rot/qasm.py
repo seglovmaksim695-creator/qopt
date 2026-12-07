@@ -1084,15 +1084,90 @@ def prims_to_circ(n, prims, phase_gate='p', params=None, rec=None, measures=None
 _QK_ALIAS = {'cnot': 'cx', 'phase': 'p', 'toffoli': 'ccx', 'i': 'id'}
 
 
+def std_name(op):
+    """-> the qoptct.rot gate name if `op` is EXACTLY a standard Qiskit library gate (exact class, and for controlled
+    gates the default ctrl_state), else None.  The NAME of an instruction proves nothing: a user Gate('t') with its own
+    definition is not the library T (FIX6 / AUD6 H1)."""
+    cls = getattr(op, 'base_class', type(op))
+    nm = _qk_rev().get(cls)
+    if nm is None:
+        return None
+    nc = getattr(op, 'num_ctrl_qubits', None)
+    if nc is not None and getattr(op, 'ctrl_state', None) not in (None, (1 << nc) - 1):
+        return None
+    if GATES[nm][1] != op.num_qubits:
+        return None
+    return nm
+
+
+_QK_REV = {}
+
+
+def _qk_rev():
+    if not _QK_REV:
+        for k, c in _qk_classes().items():
+            _QK_REV[c] = k
+    return _QK_REV
+
+
+def _special_kind(op):
+    """barrier / measure / reset / delay / global_phase by EXACT class (never by name), else None."""
+    if not _QK_SPECIAL:
+        from qiskit.circuit import Barrier, Delay, Measure, Reset
+        _QK_SPECIAL.update({Barrier: 'barrier', Measure: 'measure', Reset: 'reset', Delay: 'delay'})
+        try:
+            from qiskit.circuit.library import GlobalPhaseGate
+            _QK_SPECIAL[GlobalPhaseGate] = 'global_phase'
+        except ImportError:
+            pass
+    return _QK_SPECIAL.get(getattr(op, 'base_class', type(op)))
+
+
+_QK_SPECIAL = {}
+
+
+def expand_custom(qc):
+    """qc with every non-library instruction (user Gate, any gate that is not an exact library class) replaced by its
+    Qiskit definition, recursively down to library classes; qc itself if nothing to expand.  An instruction that
+    cannot be expanded (no definition, condition, classical bits, control flow) -> Unsupported."""
+    def std(op):
+        return _special_kind(op) is not None or std_name(op) is not None
+    if all(std(i.operation) for i in qc.data):
+        return qc
+    out = qc.copy_empty_like()
+
+    def walk(circ, qmap, cmap, depth):
+        if depth > 64:
+            raise Unsupported('gate definitions nested too deep')
+        for ins in circ.data:
+            op = ins.operation
+            qs = [qmap[circ.find_bit(q).index] for q in ins.qubits]
+            cs = [cmap[circ.find_bit(c).index] for c in ins.clbits]
+            if std(op):
+                out.append(op, qs, cs)
+                continue
+            if cs or getattr(op, 'condition', None) is not None or getattr(op, 'blocks', None):
+                raise Unsupported('unsupported instruction: %s' % op.name)
+            d = getattr(op, 'definition', None)
+            if d is None:
+                raise Unsupported('gate without definition and not a library gate: %s' % op.name)
+            out.global_phase = out.global_phase + d.global_phase
+            walk(d, qs, cs, depth + 1)
+    walk(qc, list(out.qubits), list(out.clbits), 0)
+    return out
+
+
 def from_qiskit_circ(qc, snap=True, terminal_measure='error'):
-    """QuantumCircuit (Parameters allowed) -> Circ.  Final measurements as in `loads`; barrier is ignored and counted."""
+    """QuantumCircuit (Parameters allowed) -> Circ.  Final measurements as in `loads`; barrier is ignored and counted.
+    Gates are recognised by their CLASS (std_name); a user gate is read through its definition (expand_custom)."""
     from .angle import from_qiskit_param
     rec = {}
     gates, meas = [], []
     last = {}
+    qc = expand_custom(qc)
     for ins in qc.data:
         op = ins.operation
-        name = op.name
+        name = _special_kind(op) or std_name(op) or ('?' + op.name)
         if name == 'barrier':
             rec['n_barrier'] = rec.get('n_barrier', 0) + 1
             continue
@@ -1110,7 +1185,6 @@ def from_qiskit_circ(qc, snap=True, terminal_measure='error'):
         if name == 'global_phase':
             gates.append(('gphase', (), (from_qiskit_param(op.params[0], snap, rec),)))
             continue
-        name = _QK_ALIAS.get(name, name)
         if name not in GATES:
             raise Unsupported('gate not supported by qoptct.rot: %s' % op.name)
         npar, nq = GATES[name]
@@ -1130,7 +1204,7 @@ def from_qiskit_circ(qc, snap=True, terminal_measure='error'):
     # gphase entries, so recompute on the original instruction order)
     seen_meas = set()
     for ins in qc.data:
-        nm = ins.operation.name
+        nm = _special_kind(ins.operation) or 'gate'
         qs = [qc.find_bit(q).index for q in ins.qubits]
         if nm == 'measure':
             if qs[0] in seen_meas:

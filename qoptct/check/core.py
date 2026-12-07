@@ -68,6 +68,13 @@ def apply_perm_text(text, perm):
     if re.search(r'\b(measure|reset)\b', text):
         raise PermError('a permutation cannot be applied to a circuit with measurements')
     name = regs[0][0]
+    # The appended `swap` must be the library swap.  If OUT itself defines (or declares) a gate called swap, the
+    # appended lines would mean whatever OUT says (AUD6 H3: an empty user `gate swap a, b { }` made both OUT and
+    # OUT+perm "PROVED"), so such a file is refused.  Comments are removed first (they may hide the definition).
+    bare = re.sub(r'//[^\n]*', ' ', re.sub(r'/\*.*?\*/', ' ', text, flags=re.S))
+    if re.search(r'\b(gate|opaque|def|defcal|cal)\s+swap\b', bare):
+        raise PermError('OUT defines its own gate called swap: --perm cannot be applied (the appended swap would be '
+                        'that gate, not the library SWAP)')
     return text.rstrip('\n') + '\n' + ''.join('swap %s[%d],%s[%d];\n' % (name, a, name, b) for a, b in swaps_for(perm))
 
 
@@ -123,6 +130,13 @@ def check_texts(ref_text, out_text, eps='1e-12', budget=30.0, perm=None, ulps=64
         rep['permutation'] = dict(perm=perm, swaps_appended=sw,
                                   meaning='qubit i of IN is on wire perm[i] of OUT; the swaps undo it')
         out_text = apply_perm_text(out_text, perm)
+        if sw:
+            try:
+                tail = loads(out_text, snap=False, terminal_measure='keep').gates[-len(sw):]
+            except Exception:  # noqa: BLE001 -- the main reading below reports the real problem
+                tail = None
+            if tail is not None and [(g[0], tuple(sorted(g[1]))) for g in tail] != [('swap', tuple(sorted(x))) for x in sw]:
+                raise PermError('the appended swaps are not read as library swaps in OUT (OUT redefines swap?)')
     why_unknown = []
     try:
         res = _prove_pair(rep, ref_text, out_text, eps_f, budget, ulps)

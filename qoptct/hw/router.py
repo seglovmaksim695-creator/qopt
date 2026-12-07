@@ -20,6 +20,7 @@ import math
 import random
 
 import numpy as np
+from ..rot.qasm import _special_kind as _kind, std_name as _std
 
 _SWAP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], dtype=complex)
 _Z = np.diag([1.0, -1.0]).astype(complex)
@@ -86,12 +87,12 @@ def to_nodes(qc, commute=True):
     cache = {}
     for ins in qc.data:
         op = ins.operation
-        if op.name in ("barrier", "delay"):
+        if _kind(op) in ("barrier", "delay"):
             continue
         q = tuple(qc.find_bit(b).index for b in ins.qubits)
         if len(q) > 2 or ins.clbits:
             raise ValueError(f"router needs one- and two-qubit unitary gates, got {op.name}")
-        key = (op.name, tuple(float(p) for p in op.params)) if op.name != "unitary" else None
+        key = (op.name, tuple(float(p) for p in op.params)) if _std(op) is not None else None   # cache only exact library gates
         if key is not None and key in cache:
             mat, axes = cache[key]
         else:

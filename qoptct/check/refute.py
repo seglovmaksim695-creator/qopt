@@ -26,20 +26,21 @@ class NoConclusion(Exception):
 
 def _unitary_circuit(text):
     from ..stdgate import qiskit_read
+    from ..rot.qasm import _special_kind as _kind
     try:
         qc, _ = qiskit_read(text)
     except Exception as e:  # noqa: BLE001
         raise NoConclusion('the standard reader cannot read the file: %s: %s' % (type(e).__name__, str(e)[:150]))
     if qc.parameters:
         raise NoConclusion('free parameters')
-    if qc.num_clbits or any(i.operation.name in ('measure', 'reset') or getattr(i.operation, 'condition', None)
+    if qc.num_clbits or any(_kind(i.operation) in ('measure', 'reset') or getattr(i.operation, 'condition', None)
                             for i in qc.data):
         raise NoConclusion('measurements / resets / classical control')
-    if any(i.operation.name == 'barrier' or i.operation.name == 'delay' for i in qc.data):
+    if any(_kind(i.operation) in ('barrier', 'delay') for i in qc.data):
         from qiskit import QuantumCircuit
         c2 = QuantumCircuit(*qc.qregs, global_phase=qc.global_phase)
         for i in qc.data:
-            if i.operation.name not in ('barrier', 'delay'):
+            if _kind(i.operation) not in ('barrier', 'delay'):
                 c2.append(i.operation, i.qubits, i.clbits)
         qc = c2
     return qc

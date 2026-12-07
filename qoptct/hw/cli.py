@@ -12,6 +12,7 @@ replay stored calibration data: this command never contacts IBM Quantum and neve
 Exit code 0: verified result written; 2: result written but not verified (too many used qubits); 3: input error.
 """
 import argparse
+from ..rot.qasm import _special_kind as _kind
 import json
 import sys
 
@@ -31,7 +32,7 @@ def load_circuit(path):
     c = c.remove_final_measurements(inplace=False)
     out = QuantumCircuit(c.num_qubits, global_phase=c.global_phase)
     for ins in c.data:
-        if ins.operation.name == "barrier":
+        if _kind(ins.operation) == "barrier":
             continue
         out.append(ins.operation, [c.find_bit(q).index for q in ins.qubits])
     return out

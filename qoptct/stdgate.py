@@ -296,12 +296,21 @@ def qiskit_read(text):
 
 
 def _std_class(op):
-    """-> our gate name if op is EXACTLY a library gate of the qoptct.rot tables (a user gate that merely has a standard
-    name, e.g. its own `gate rzz ...`, is not), else None."""
-    from .rot.qasm import _qk_classes, _QK_ALIAS
-    name = _QK_ALIAS.get(op.name, op.name)
-    cls = _qk_classes().get(name)
-    return name if cls is not None and getattr(op, 'base_class', type(op)) is cls else None
+    """-> our gate name if op is EXACTLY a library gate of the qoptct.rot tables (exact class, default ctrl_state);
+    a user gate that merely has a standard name, e.g. its own `gate rzz ...`, is not, else None."""
+    from .rot.qasm import std_name
+    return std_name(op)
+
+
+def _kind(op):
+    """barrier / measure / reset / delay / global_phase / if_else by EXACT class, never by the name of the instruction."""
+    from .rot.qasm import _special_kind
+    k = _special_kind(op)
+    if k is None:
+        from qiskit.circuit import IfElseOp
+        if isinstance(op, IfElseOp) and getattr(op, 'base_class', type(op)) is IfElseOp:
+            return 'if_else'
+    return k
 
 
 def flatten(qc):
@@ -318,7 +327,7 @@ def flatten(qc):
             op = ins.operation
             qs = [qmap[circ.find_bit(q).index] for q in ins.qubits]
             cs = [cmap[circ.find_bit(c).index] for c in ins.clbits]
-            if op.name in ('measure', 'barrier', 'global_phase') or _std_class(op):
+            if _kind(op) in ('measure', 'barrier', 'global_phase') or _std_class(op):
                 out.append(op, [out.qubits[i] for i in qs], [out.clbits[i] for i in cs])
                 continue
             d = getattr(op, 'definition', None)
@@ -415,7 +424,7 @@ def from_qiskit(qc):
             op = ins.operation
             qs = tuple(qmap[circ.find_bit(q).index] for q in ins.qubits)
             cs = [cmap[circ.find_bit(c).index] for c in ins.clbits]
-            nm = op.name
+            nm = _kind(op) or ('?' + op.name)
             if nm == 'barrier':
                 continue
             if nm in ('measure', 'reset'):
@@ -628,7 +637,7 @@ def _unitary_part(qc):
     out = QuantumCircuit(qc.num_qubits)
     out.global_phase = qc.global_phase
     for ins in qc.data:
-        if ins.operation.name in ('measure', 'barrier'):
+        if _kind(ins.operation) in ('measure', 'barrier'):
             continue
         out.append(ins.operation, [out.qubits[qc.find_bit(q).index] for q in ins.qubits])
     return out

@@ -25,6 +25,7 @@ of qoptct.verify / qoptct.dyadic, which do not read arbitrary-angle hardware cir
                        two checks disagree: never handed out without ``allow_unverified``).
 """
 from qiskit import QuantumCircuit
+from ..rot.qasm import _special_kind as _kind, std_name as _std
 
 from .check import _compact, verify_compiled
 
@@ -45,9 +46,9 @@ def build_pair(logical, comp, init_map, final_map):
     k = len(order)
     B = QuantumCircuit(k)
     for ins in comp.data:
-        if ins.operation.name in ("barrier", "delay"):
+        if _kind(ins.operation) in ("barrier", "delay"):
             continue
-        if ins.operation.name in ("measure", "reset") or ins.clbits:
+        if _kind(ins.operation) in ("measure", "reset") or ins.clbits:
             raise ValueError("verify_formal needs circuits without measurements")
         B.append(ins.operation, [idx[comp.find_bit(q).index] for q in ins.qubits])
     A = QuantumCircuit(k)

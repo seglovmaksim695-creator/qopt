@@ -15,12 +15,13 @@ import math
 
 import numpy as np
 from qiskit import QuantumCircuit
+from ..rot.qasm import _special_kind as _kind, std_name as _std
 
 
 def _compact(comp, init_map, final_map):
     used = set(init_map) | set(final_map)
     for ins in comp.data:
-        if ins.operation.name in ("barrier", "delay"):
+        if _kind(ins.operation) in ("barrier", "delay"):
             continue
         used.update(comp.find_bit(q).index for q in ins.qubits)
     order = sorted(used)
@@ -76,9 +77,9 @@ def verify_compiled(logical, comp, init_map, final_map, trials=NUMERIC_TRIALS, m
         return None
     body = QuantumCircuit(k)
     for ins in comp.data:
-        if ins.operation.name in ("barrier", "delay"):
+        if _kind(ins.operation) in ("barrier", "delay"):
             continue
-        if ins.operation.name in ("measure", "reset") or ins.clbits:
+        if _kind(ins.operation) in ("measure", "reset") or ins.clbits:
             raise ValueError("verify_compiled needs circuits without measurements")
         body.append(ins.operation, [idx[comp.find_bit(q).index] for q in ins.qubits])
     inv = QuantumCircuit(k)

@@ -117,7 +117,8 @@ def synth_block(ops, mem, qs, gl):
         return None
     gates = []
     for ins in sub.data:
-        nm = ins.operation.name
+        from .qasm import std_name
+        nm = std_name(ins.operation)
         w = tuple((a, b)[sub.find_bit(q).index] for q in ins.qubits)
         if nm not in ('rz', 'ry', 'cx'):
             return None

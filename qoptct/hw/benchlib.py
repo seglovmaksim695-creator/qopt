@@ -9,6 +9,7 @@ import os
 from dataclasses import dataclass
 
 import numpy as np
+from ..rot.qasm import _special_kind as _kind
 from qiskit import QuantumCircuit, transpile
 
 BASIS = ["h", "x", "y", "z", "s", "sdg", "t", "tdg", "sx", "sxdg", "rz", "rx", "ry", "p", "u", "cx", "cz", "cp",
@@ -31,7 +32,7 @@ def flat(qc):
     out = transpile(qc, basis_gates=BASIS, optimization_level=0)
     res = QuantumCircuit(out.num_qubits, global_phase=out.global_phase)
     for ins in out.data:
-        if ins.operation.name == "barrier":
+        if _kind(ins.operation) == "barrier":
             continue
         res.append(ins.operation, [out.find_bit(q).index for q in ins.qubits])
     return res

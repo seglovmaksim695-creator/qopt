@@ -319,9 +319,35 @@ def block_bound(old, new, qubits):
 
 
 # ---- gate lists of the standard reader ---------------------------------------------------------------------------
+def _fingerprint(op, depth=0):
+    """Structural text of a NON-library instruction (name, parameters, definition recursively): two wall gates are
+    'the same gate' only when this text agrees (the name alone proves nothing)."""
+    from .qasm import std_name
+    prm = []
+    for p in getattr(op, 'params', ()):
+        prm.append(repr(p) if not isinstance(p, (int, float)) else repr(float(p)))
+    d = getattr(op, 'definition', None) if depth < 8 else None
+    body = ''
+    if d is not None:
+        parts = []
+        for ins in d.data:
+            o = ins.operation
+            parts.append('%s@%s' % (std_name(o) or _fingerprint(o, depth + 1), ','.join(
+                str(d.find_bit(q).index) for q in ins.qubits)))
+        body = ';'.join(parts) + '|gp=%r' % (d.global_phase,)
+    return '%s(%s)/%d{%s}' % (op.name, ','.join(prm), getattr(op, 'num_qubits', 0), body)
+
+
+def gate_name(op):
+    """Name used by the certificate: the library name ONLY for an exact Qiskit library class (rot.qasm.std_name), a
+    barrier/measure/... by exact class; any other instruction gets '?<fingerprint>' that is in no gate table."""
+    from .qasm import _special_kind, std_name
+    return std_name(op) or _special_kind(op) or '?' + _fingerprint(op)
+
+
 def gate_list(qc):
-    """QuantumCircuit (read by Qiskit) -> [(name, qubits, clbits, params(float), condition-repr)].  Non-numeric angle ->
-    CertError."""
+    """QuantumCircuit (read by Qiskit) -> [(name, qubits, clbits, params(float), condition-repr)].  Names come from the
+    CLASS of the instruction (gate_name).  Non-numeric angle -> CertError."""
     out = []
     for ins in qc.data:
         op = ins.operation
@@ -330,7 +356,7 @@ def gate_list(qc):
         except (TypeError, ValueError):
             raise CertError('non-numeric angle in %s' % op.name)
         cond = getattr(op, 'condition', None)
-        out.append((op.name, tuple(qc.find_bit(q).index for q in ins.qubits),
+        out.append((gate_name(op), tuple(qc.find_bit(q).index for q in ins.qubits),
                     tuple(qc.find_bit(c).index for c in ins.clbits), prm, repr(cond) if cond else ''))
     return out
 

@@ -159,14 +159,25 @@ def inverse(prims):
 
 def from_qiskit(qc, snap=True, rec=None):
     """QuantumCircuit -> (n, prims).  Measurements, resets, classical control: Unsupported."""
+    from .qasm import _special_kind, expand_custom, std_name
     prims = []
+    qc = expand_custom(qc)           # a user gate is read through its definition; the NAME proves nothing
     for ins in qc.data:
         op = ins.operation
-        if ins.clbits or op.name in ('measure', 'reset') or getattr(op, 'condition', None):
+        kind = _special_kind(op)
+        if ins.clbits or kind in ('measure', 'reset') or getattr(op, 'condition', None):
             raise Unsupported('non-unitary instruction: %s' % op.name)
         qs = tuple(qc.find_bit(q).index for q in ins.qubits)
+        if kind == 'barrier':
+            continue
+        if kind == 'global_phase':
+            prims.append(('gph', from_qiskit_param(op.params[0], snap, rec)))
+            continue
+        nm = std_name(op)
+        if nm is None:
+            raise Unsupported('instruction is not a library gate: %s' % op.name)
         angs = [from_qiskit_param(p, snap, rec) for p in op.params]
-        prims += expand(op.name, qs, angs)
+        prims += expand(nm, qs, angs)
     gp = qc.global_phase
     if gp:
         prims.append(('gph', from_qiskit_param(gp, snap, rec)))
