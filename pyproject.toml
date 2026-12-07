@@ -16,6 +16,7 @@ dependencies = [
     "numpy>=2.0",
     "qiskit>=2.0",
     "pyzx>=0.10",
+    "qiskit-qasm3-import>=0.5",   # the standard reader of OpenQASM 3: without it `rot` cannot PROVE OpenQASM 3 files (U1 clean-install finding)
 ]
 keywords = ["quantum computing", "circuit optimization", "Clifford+T", "T-count", "CNOT count", "verification", "qiskit", "transpiler plugin"]
 classifiers = [
