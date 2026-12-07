@@ -159,16 +159,16 @@ def test_pipeline_wrong_synthesis_is_not_accepted(monkeypatch):
     assert _opdist(text, out) < 1e-12
     # a looser per-block tolerance lets the block through but the TOTAL must still be <= eps
     monkeypatch.setattr(bl, 'TOL_BLOCK', 1.0)
-    monkeypatch.setattr(bl, 'blocks_pass', lambda qc, tol_block=1.0: real_pass(qc, 1.0))
+    monkeypatch.setattr(bl, 'blocks_pass', lambda qc, tol_block=1.0, objective='cx': real_pass(qc, 1.0, objective))
     out2, rep2 = bl.optimize_blocks_text(text, eps='1e-9')
     assert rep2.get('status') != 'PROVED-WITHIN-EPS'
     assert rep2['blocks_stage'].get('certified') is False and 'exceeds' in rep2['blocks_stage']['why']
     assert _opdist(text, out2) < 1e-12
 
 
-def real_pass(qc, tol):
+def real_pass(qc, tol, objective='cx'):
     # the original blocks_pass body is replaced by the monkeypatch above; call the module-level original saved at import
-    return _ORIG(qc, tol)
+    return _ORIG(qc, tol, objective)
 
 
 _ORIG = bl.blocks_pass
