@@ -1,0 +1,398 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Independent certificate for 2-qubit block replacement (R6).  Nothing here trusts the synthesiser.
+
+Statement certified (`certify`): the circuit FINAL equals the circuit MID up to a global phase within an operator-norm
+distance <= total, where
+  * both circuits are given as the gate lists of the STANDARD reader (Qiskit; angles are the doubles it reads, taken as
+    exact binary fractions),
+  * FINAL is MID with some blocks replaced.  A block is a set of MID gates acting on at most two qubits Q, such that every
+    other MID gate between the first and the last member shares no wire with an EARLIER member (so the members can be
+    gathered at the last one by commuting them to the right);
+    all other gates must be IDENTICAL (name, wires, angles) and in the same order,
+  * for every block the 4x4 (or 2x2) matrices of the members (product) and of the new gates are enclosed by interval
+    arithmetic on integers (no floating point in the bound) and  min_phase ||U - e^{i phi} V||_op  is bounded above by the
+    Frobenius norm of  U - c V  plus  | |c| - 1 |  (c any complex number, here a double estimate of the best phase; the
+    bound is valid for every c),
+  * total = sum of the block bounds (unitary invariance + triangle inequality; the unchanged gates cost 0).
+Gate set of the matrices: id h x y z s sdg t tdg sx sxdg p u1 rz rx ry u u3 u2 cx cz swap.  Anything else inside a block is
+refused (`CertError`).
+"""
+import math
+from fractions import Fraction
+
+from .rigorous import PI_HI, PI_LO, SQRT2_HI, SQRT2_LO, cos_sin, down, sqrt_hi, sqrt_lo
+
+__all__ = ['CertError', 'certify', 'block_bound', 'gate_list', 'GATES_1Q', 'GATES_2Q']
+
+P = 160                         # fixed point: value = k / 2^P
+ONE = 1 << P
+GATES_1Q = {'id', 'h', 'x', 'y', 'z', 's', 'sdg', 't', 'tdg', 'sx', 'sxdg', 'p', 'u1', 'rz', 'rx', 'ry', 'u', 'u3', 'u2'}
+GATES_2Q = {'cx', 'cz', 'swap'}
+NPARAM = {'p': 1, 'u1': 1, 'rz': 1, 'rx': 1, 'ry': 1, 'u': 3, 'u3': 3, 'u2': 2}
+
+
+class CertError(ValueError):
+    pass
+
+
+# ---- intervals on integers: (lo, hi) with value in [lo, hi] / 2^P ------------------------------------------------
+def _fl(x):                      # Fraction -> int, rounded down
+    return (x.numerator << P) // x.denominator
+
+
+def _ce(x):
+    return -((-x.numerator << P) // x.denominator)
+
+
+def iv(x):
+    x = Fraction(x)
+    return (_fl(x), _ce(x))
+
+
+def iv_fr(lo, hi):
+    return (_fl(Fraction(lo)), _ce(Fraction(hi)))
+
+
+def iadd(a, b):
+    return (a[0] + b[0], a[1] + b[1])
+
+
+def isub(a, b):
+    return (a[0] - b[1], a[1] - b[0])
+
+
+def ineg(a):
+    return (-a[1], -a[0])
+
+
+def imul(a, b):
+    p = (a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1])
+    return (min(p) >> P, -((-max(p)) >> P))
+
+
+# complex interval: (re, im)
+def cadd(a, b):
+    return (iadd(a[0], b[0]), iadd(a[1], b[1]))
+
+
+def csub(a, b):
+    return (isub(a[0], b[0]), isub(a[1], b[1]))
+
+
+def cmul(a, b):
+    return (isub(imul(a[0], b[0]), imul(a[1], b[1])), iadd(imul(a[0], b[1]), imul(a[1], b[0])))
+
+
+CZERO = ((0, 0), (0, 0))
+CONE = ((ONE, ONE), (0, 0))
+CI = ((0, 0), (ONE, ONE))
+_cache = {}
+
+
+def _cs(x):
+    """interval cos, sin of the exact Fraction x"""
+    k = Fraction(x)
+    r = _cache.get(k)
+    if r is None:
+        c, s = cos_sin(k, k)
+        r = (iv_fr(*c), iv_fr(*s))
+        if len(_cache) > 20000:
+            _cache.clear()
+        _cache[k] = r
+    return r
+
+
+def _cs_pi(r):
+    """cos, sin of r*pi (r Fraction): interval over [r PI_LO, r PI_HI]"""
+    k = ('pi', Fraction(r))
+    v = _cache.get(k)
+    if v is None:
+        a, b = r * PI_LO, r * PI_HI
+        c, s = cos_sin(min(a, b), max(a, b))
+        v = (iv_fr(*c), iv_fr(*s))
+        _cache[k] = v
+    return v
+
+
+def _expi(x):                    # e^{i x}, x exact Fraction (a double)
+    c, s = _cs(x)
+    return (c, s)
+
+
+def _scale(a, f):                # complex * exact Fraction
+    f = iv(f)
+    return (imul(a[0], f), imul(a[1], f))
+
+
+_S2 = (iv_fr(SQRT2_LO, SQRT2_HI))
+_ISQ2 = None
+
+
+def _isqrt2():
+    global _ISQ2
+    if _ISQ2 is None:
+        # 1/sqrt2 = sqrt2/2
+        _ISQ2 = ((_S2[0] >> 1, (_S2[1] + 1) >> 1), (0, 0))
+    return _ISQ2
+
+
+def _mat1(name, prm):
+    """2x2 complex interval matrix [[a, b], [c, d]] of a 1-qubit gate with exact Fraction parameters."""
+    z, o, i_ = CZERO, CONE, CI
+    mi = ((0, 0), (-ONE, -ONE))
+    if name == 'id':
+        return [[o, z], [z, o]]
+    if name == 'x':
+        return [[z, o], [o, z]]
+    if name == 'y':
+        return [[z, mi], [i_, z]]
+    if name == 'z':
+        return [[o, z], [z, ((-ONE, -ONE), (0, 0))]]
+    if name == 'h':
+        h = _isqrt2()
+        return [[h, h], [h, ((-h[0][1], -h[0][0]), (0, 0))]]
+    if name in ('s', 'sdg', 't', 'tdg'):
+        r = {'s': Fraction(1, 2), 'sdg': Fraction(-1, 2), 't': Fraction(1, 4), 'tdg': Fraction(-1, 4)}[name]
+        c, s = _cs_pi(r)
+        return [[o, z], [z, (c, s)]]
+    if name in ('sx', 'sxdg'):
+        sg = 1 if name == 'sx' else -1
+        hf = ONE >> 1
+        a = ((hf, hf), (sg * hf, sg * hf))                     # (1 + sg i) / 2
+        b = ((hf, hf), (-sg * hf, -sg * hf))                   # (1 - sg i) / 2
+        return [[a, b], [b, a]]
+    if name in ('p', 'u1'):
+        return [[o, z], [z, _expi(prm[0])]]
+    if name == 'rz':
+        h = Fraction(prm[0]) / 2
+        e = _expi(h)
+        return [[(e[0], ineg(e[1])), z], [z, e]]
+    if name in ('rx', 'ry'):
+        h = Fraction(prm[0]) / 2
+        c, s = _cs(h)
+        cc = (c, (0, 0))
+        ss = (s, (0, 0))
+        if name == 'ry':
+            return [[cc, (ineg(s), (0, 0))], [ss, cc]]
+        mis = ((0, 0), ineg(s))                                 # -i sin
+        return [[cc, mis], [mis, cc]]
+    if name in ('u', 'u3', 'u2'):
+        if name == 'u2':
+            ph, la = prm
+            c, s = _cs_pi(Fraction(1, 4))                       # cos, sin of pi/4
+        else:
+            th, ph, la = prm
+            c, s = _cs(Fraction(th) / 2)
+        cc = (c, (0, 0))
+        ss = (s, (0, 0))
+        eph, ela, epl = _expi(Fraction(ph)), _expi(Fraction(la)), _expi(Fraction(ph) + Fraction(la))
+        neg = lambda a: ((ineg(a[0]), ineg(a[1])))
+        return [[cc, neg(cmul(ela, ss))], [cmul(eph, ss), cmul(epl, cc)]]
+    raise CertError('gate not supported in a block: %s' % name)
+
+
+# ---- matrices of gate lists on <= 2 local qubits: ball arithmetic ------------------------------------------------
+# A "ball" is (M0, r): M0 a dim x dim matrix of exact fixed-point numbers (re, im) (integers, unit 2^-P) and r an integer
+# (unit 2^-P) with  ||M - M0||_F <= r  for the TRUE matrix M of the gate list (unitary).  Intervals per entry would grow
+# like sqrt(2)^(number of H gates); the ball keeps the growth at (1 + 1e-48) per gate.
+def _identity(dim):
+    return [[(ONE, 0) if i == j else (0, 0) for j in range(dim)] for i in range(dim)]
+
+
+def _gate_ball(name, prm):
+    """2x2 gate -> (G0 as [[(re,im)]], rho) with ||G - G0||_F <= rho (integers, unit 2^-P)."""
+    g = _mat1(name, prm)
+    mid, rho = [], 0
+    for row in g:
+        mr = []
+        for e in row:
+            re, im = e
+            mre, mim = (re[0] + re[1]) >> 1, (im[0] + im[1]) >> 1
+            rho += max(re[1] - mre, mre - re[0]) + max(im[1] - mim, mim - im[0]) + 1       # L1 >= L2, +1 for the shift
+            mr.append((mre, mim))
+        mid.append(mr)
+    return mid, rho
+
+
+def _cm(a, b):
+    return ((a[0] * b[0] - a[1] * b[1]) >> P, (a[0] * b[1] + a[1] * b[0]) >> P)
+
+
+def _apply(ball, nq, name, loc, prm):
+    M, r = ball
+    dim = 1 << nq
+    bit = lambda i: nq - 1 - i
+    if len(loc) == 1:
+        g, rho = _gate_ball(name, prm)
+        rho_emb = rho if nq == 1 else rho * 2            # ||dG (x) I||_F = sqrt(2) ||dG||_F  <= 2 ||dG||_F
+        m = 1 << bit(loc[0])
+        for rr in range(dim):
+            if rr & m:
+                continue
+            r2 = rr | m
+            for j in range(dim):
+                a, b = M[rr][j], M[r2][j]
+                x, y = _cm(g[0][0], a), _cm(g[0][1], b)
+                M[rr][j] = (x[0] + y[0], x[1] + y[1])
+                x, y = _cm(g[1][0], a), _cm(g[1][1], b)
+                M[r2][j] = (x[0] + y[0], x[1] + y[1])
+        # ||G0||_op <= 1 + rho ; truncation of each product to a multiple of 2^-P: <= 2 ulp per entry, 2 comps
+        grow = -((-rho * r) >> P) if r else 0
+        ball[1] = r + grow + rho_emb + 4 * dim * dim + 2 * rho
+        return
+    if name == 'cx':
+        mc, mt = 1 << bit(loc[0]), 1 << bit(loc[1])
+        for rr in range(dim):
+            if (rr & mc) and not (rr & mt):
+                M[rr], M[rr | mt] = M[rr | mt], M[rr]
+    elif name == 'cz':
+        m = (1 << bit(loc[0])) | (1 << bit(loc[1]))
+        for rr in range(dim):
+            if rr & m == m:
+                M[rr] = [(-x[0], -x[1]) for x in M[rr]]
+    elif name == 'swap':
+        ma, mb = 1 << bit(loc[0]), 1 << bit(loc[1])
+        for rr in range(dim):
+            if (rr & ma) and not (rr & mb):
+                r2 = (rr ^ ma) | mb
+                M[rr], M[r2] = M[r2], M[rr]
+    else:
+        raise CertError('2-qubit gate not supported in a block: %s' % name)
+
+
+def gates_matrix(gates, qubits):
+    """gates: list of (name, wires, params) on the wires `qubits` (sorted tuple, 1 or 2) -> ball [M0, r]."""
+    nq = len(qubits)
+    ball = [_identity(1 << nq), 0]
+    for name, ws, prm in gates:
+        try:
+            loc = tuple(qubits.index(w) for w in ws)
+        except ValueError:
+            raise CertError('gate %s on wires %s outside the block %s' % (name, ws, qubits))
+        if name in GATES_1Q and len(loc) == 1:
+            if len(prm) != NPARAM.get(name, 0):
+                raise CertError('wrong number of parameters for %s' % name)
+            _apply(ball, nq, name, loc, [Fraction(x) for x in prm])
+        elif name in GATES_2Q and len(loc) == 2 and loc[0] != loc[1]:
+            _apply(ball, nq, name, loc, ())
+        else:
+            raise CertError('gate not supported in a block: %s on %s' % (name, ws))
+    return ball
+
+
+def _mid_float(e):
+    return complex(e[0] / ONE, e[1] / ONE)
+
+
+def distance_bound(A, B):
+    """Rigorous upper bound (Fraction) of min_phi ||U - e^{i phi} V||_op for balls A, B around unitary U, V."""
+    (U, ru), (V, rv) = A, B
+    dim = len(U)
+    # c = tr(V0^dagger U0) / |tr|  to ~2^-100 (any c is valid: the bound below pays | |c|^2 - 1 |)
+    tr_r = tr_i = 0
+    for i in range(dim):
+        for j in range(dim):
+            tr_r += V[i][j][0] * U[i][j][0] + V[i][j][1] * U[i][j][1]
+            tr_i += V[i][j][0] * U[i][j][1] - V[i][j][1] * U[i][j][0]
+    n2 = Fraction(tr_r * tr_r + tr_i * tr_i, 1 << (4 * P))
+    if n2 > Fraction(1, 10 ** 6):
+        sq = sqrt_lo(n2, 110)
+        cr = down(Fraction(tr_r, 1 << (2 * P)) / sq, 110)
+        ci = down(Fraction(tr_i, 1 << (2 * P)) / sq, 110)
+    else:
+        cr, ci = Fraction(1), Fraction(0)
+    tot = Fraction(0)
+    for i in range(dim):
+        for j in range(dim):
+            vr, vi = Fraction(V[i][j][0], ONE), Fraction(V[i][j][1], ONE)
+            er = Fraction(U[i][j][0], ONE) - (cr * vr - ci * vi)
+            ei = Fraction(U[i][j][1], ONE) - (cr * vi + ci * vr)
+            tot += er * er + ei * ei
+    c2 = cr * cr + ci * ci
+    cabs_hi = sqrt_hi(c2)
+    return sqrt_hi(tot) + Fraction(ru, ONE) + cabs_hi * Fraction(rv, ONE) + abs(c2 - 1)
+
+
+def block_bound(old, new, qubits):
+    """old/new: gate lists [(name, wires, params)], qubits: sorted tuple of the block wires -> Fraction bound."""
+    return distance_bound(gates_matrix(old, qubits), gates_matrix(new, qubits))
+
+
+# ---- gate lists of the standard reader ---------------------------------------------------------------------------
+def gate_list(qc):
+    """QuantumCircuit (read by Qiskit) -> [(name, qubits, clbits, params(float), condition-repr)].  Non-numeric angle ->
+    CertError."""
+    out = []
+    for ins in qc.data:
+        op = ins.operation
+        try:
+            prm = tuple(float(p) for p in op.params)
+        except (TypeError, ValueError):
+            raise CertError('non-numeric angle in %s' % op.name)
+        cond = getattr(op, 'condition', None)
+        out.append((op.name, tuple(qc.find_bit(q).index for q in ins.qubits),
+                    tuple(qc.find_bit(c).index for c in ins.clbits), prm, repr(cond) if cond else ''))
+    return out
+
+
+def certify(mid, final, plan, nqubits_mid=None, nqubits_final=None):
+    """mid, final: gate lists (see gate_list); plan: [(members, new_len)] with members = sorted indices into mid.
+    -> dict(total=Fraction, blocks=[(qubits, bound)]).  Raises CertError when the structure does not hold."""
+    if nqubits_mid != nqubits_final:
+        raise CertError('different number of qubits')
+    is_mem = {}
+    for k, (mem, nl) in enumerate(plan):
+        if not mem or list(mem) != sorted(set(mem)):
+            raise CertError('bad member list')
+        for i in mem:
+            if i in is_mem or not 0 <= i < len(mid):
+                raise CertError('member index twice or out of range')
+            is_mem[i] = k
+    info = []
+    for k, (mem, nl) in enumerate(plan):
+        qs = set()
+        for i in mem:
+            name, w, cl, prm, cond = mid[i]
+            if cl or cond or not (name in GATES_1Q or name in GATES_2Q):
+                raise CertError('member %d (%s) is not a plain unitary gate of the supported set' % (i, name))
+            qs |= set(w)
+        if len(qs) > 2:
+            raise CertError('block on more than two wires')
+        # gathering the members at the last one moves every earlier member to the right across the non-members in
+        # between: those must not share a wire with any earlier member (running union W of member wires)
+        W = set()
+        for i in range(mem[0], mem[-1] + 1):
+            if is_mem.get(i) == k:
+                W |= set(mid[i][1])
+            elif set(mid[i][1]) & W:
+                raise CertError('gate %d between the members shares a wire with an earlier member' % i)
+        info.append(tuple(sorted(qs)))
+    # expected final = mid with members removed and the new block gates inserted at the last member
+    j = 0
+    pieces = {}
+    for i, g in enumerate(mid):
+        k = is_mem.get(i)
+        if k is None:
+            if j >= len(final) or final[j] != g:
+                raise CertError('final gate %d differs from the unchanged mid gate %d' % (j, i))
+            j += 1
+        elif i == plan[k][0][-1]:
+            nl = plan[k][1]
+            pieces[k] = final[j:j + nl]
+            j += nl
+    if j != len(final):
+        raise CertError('final has extra gates')
+    total = Fraction(0)
+    blocks = []
+    for k, (mem, nl) in enumerate(plan):
+        qs = info[k]
+        old = [(mid[i][0], mid[i][1], mid[i][3]) for i in mem]
+        new = []
+        for g in pieces[k]:
+            if g[2] or g[4]:
+                raise CertError('classical bits in a new block gate')
+            new.append((g[0], g[1], g[3]))
+        b = block_bound(old, new, qs)
+        blocks.append((qs, b))
+        total += b
+    return dict(total=total, blocks=blocks)
