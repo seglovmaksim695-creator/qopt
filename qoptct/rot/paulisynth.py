@@ -14,7 +14,7 @@ from fractions import Fraction
 
 from .angle import Ang
 from .circuit import expand
-from .pauliframe import _canon, frame_of, sign_of
+from .pauliframe import _positive, _split, conj_rot, frame_of, sign_of
 
 __all__ = ['network', 'resynth', 'frame_tableau', 'SynthFailed']
 
@@ -25,7 +25,67 @@ class SynthFailed(RuntimeError):
     pass
 
 
+_NET = {}
+
+
+def _canon(F, rots, max_rounds=10000):
+    """Same algorithm and same result as qoptct.rot.pauliframe._canon with snap_tol=None (tested for equality in
+    tests/test_rot_pauli_speed.py); only the commutation test is faster (int.bit_count).  Used for SYNTHESIS only: the
+    prover (pauliframe.prove_frame) keeps its own, untouched code."""
+    rots = list(rots)
+    for _ in range(max_rounds):
+        L = []
+        for P, th in rots:
+            j = len(L) - 1
+            px, pz = P[0], P[1]
+            while j >= 0:
+                Q = L[j][0]
+                if Q == P:
+                    L[j] = (P, L[j][1] + th)
+                    break
+                if ((Q[0] & pz).bit_count() + (Q[1] & px).bit_count()) & 1:
+                    j = -1
+                    break
+                j -= 1
+            if j < 0:
+                L.append((P, th))
+        changed = len(L) != len(rots)
+        for i, (P, th) in enumerate(L):
+            k, rest = _split(th)
+            if k or rest != th:
+                f = (lambda Q, P=P, k=k: conj_rot(Q, P, k))
+                later = [_positive(f(Q), u) for Q, u in L[i + 1:]]
+                F.post(f)
+                L = L[:i] + ([(P, rest)] if rest.c else []) + later
+                changed = True
+                break
+            if not th.c:
+                L = L[:i] + L[i + 1:]
+                changed = True
+                break
+        rots = L
+        if not changed:
+            return rots, 0
+    return None, 0
+
+
 def network(n, prims, split=True):
+    """Memoised `_network` (the normal form of the same primitives is asked for by every variant and round; at 30
+    qubits it costs seconds).  A fresh Frame is built on every call, so callers may mutate it."""
+    from .pauliframe import Frame
+    key = (n, tuple(prims), split)
+    if key not in _NET:
+        if len(_NET) >= 64:
+            _NET.clear()
+        F, rots = _network(n, prims, split)
+        _NET[key] = (list(F.X), list(F.Z), list(rots))
+    X, Z, rots = _NET[key]
+    F = Frame(n)
+    F.X, F.Z = list(X), list(Z)
+    return F, list(rots)
+
+
+def _network(n, prims, split=True):
     """-> (Frame F, [(P, theta)]) : U = e^{ig} C R_m ... R_1 (rotations in time order), or raise SynthFailed.
     split=True: the canonical normal form (every angle theta = k pi/4 + rest, the Clifford part moved into C).
     split=False: only rotations whose angle is exactly a multiple of pi/4 (h, s, sdg, sx, ... from the gate
@@ -90,6 +150,18 @@ def frame_tableau(F):
     return Clifford(tab, validate=True).adjoint()
 
 
+_PM = []
+
+
+def _clifford_pm():
+    """The pass manager `transpile(..., basis_gates=h s sdg x z cx, optimization_level=1)` would build, built once
+    (building it per call cost ~75 % of the run time; the passes and the result are the same)."""
+    if not _PM:
+        from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
+        _PM.append(generate_preset_pass_manager(optimization_level=1, basis_gates=['h', 's', 'sdg', 'x', 'z', 'cx']))
+    return _PM[0]
+
+
 def _clifford_circuit(cl, methods=('greedy', 'ag', 'layers')):
     """Clifford -> circuit with the fewest CX among several Qiskit syntheses (gates h s sdg x y z sx sxdg cx cz swap)."""
     from qiskit import transpile
@@ -98,7 +170,7 @@ def _clifford_circuit(cl, methods=('greedy', 'ag', 'layers')):
     best = None
     for m in methods:
         qc = fn[m](cl)
-        qc = transpile(qc, basis_gates=['h', 's', 'sdg', 'x', 'z', 'cx'], optimization_level=1)
+        qc = _clifford_pm().run(qc)
         c = qc.count_ops().get('cx', 0)
         if best is None or c < best[0]:
             best = (c, qc)
@@ -180,6 +252,11 @@ def best_resynth(n, prims, post=None, key=None):
     from .opt import cx_cost
     kf = key or (lambda n_, p: cx_cost(p))
     best, log = None, []
+    # work unit: one rotation sent through the four variants of Rustiq + Clifford synthesis (+1 per call)
+    nr = sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
+    if _WORK[2] is not None and nr > _WORK[2]:
+        raise SynthFailed('window of %d rotations is above the budget limit %d' % (nr, _WORK[2]))
+    _WORK[0] += 1 + nr
     for fo in ((False, True) if key else (False,)):
         for oc in (True, False):
             for split in (True, False):
@@ -217,6 +294,26 @@ def _windows(prims, k, first=None):
     return wins
 
 
+_WIN_CACHE = {}
+_WORK = [0, None, None]          # [resyntheses done, limit or None]: a budget counted in work, not seconds (reproducible)
+
+
+def clear_cache():
+    _WIN_CACHE.clear()
+    _NET.clear()
+
+
+def set_work_limit(limit, max_window=None):
+    """Start a new work count; limit = maximal work (rotations resynthesised; None: unlimited); max_window = a window
+    with more rotations is not resynthesised at all (Rustiq / normal form cost grows steeply: grover_10, 2465 rotations,
+    did not finish in 14 minutes)."""
+    _WORK[0], _WORK[1], _WORK[2] = 0, limit, max_window
+
+
+def work_exhausted():
+    return _WORK[1] is not None and _WORK[0] >= _WORK[1]
+
+
 def windowed(n, prims, k, post=None, first=None, key=None):
     """Resynthesise each window of k rotations separately; a window is replaced only if its resynthesis (after post)
     has strictly fewer CX.  -> (prims, number of replaced windows)."""
@@ -224,11 +321,23 @@ def windowed(n, prims, k, post=None, first=None, key=None):
     kf = key or (lambda n_, p: cx_cost(p))
     out, rep = [], 0
     for w in _windows(prims, k, first):
-        try:
-            cand, _ = best_resynth(n, w, post=post, key=key)
-        except SynthFailed:
-            cand = None
-        if cand is not None and kf(n, cand) < kf(n, w):
+        cw = kf(n, w)
+        if key is None and cx_cost(w) == 0:      # nothing can have strictly fewer CX
+            out += w
+            continue
+        ck = (n, tuple(w), id(post), id(key))
+        if ck not in _WIN_CACHE and work_exhausted():
+            out += w
+            continue
+        if ck in _WIN_CACHE:             # same window, same clean-up: same (deterministic) answer
+            cand = _WIN_CACHE[ck]
+        else:
+            try:
+                cand, _ = best_resynth(n, w, post=post, key=key)
+            except SynthFailed:
+                cand = None
+            _WIN_CACHE[ck] = cand
+        if cand is not None and kf(n, cand) < cw:
             out += cand
             rep += 1
         else:
@@ -247,6 +356,8 @@ def pauli_optimize(n, prims, ks=(1, 2, 3, 4, 6, 8, 12, 16, 24, 32, None), post=N
         log.append(('none', cx_cost(best), 0))
     nrot = sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
     for k in ks:
+        if work_exhausted():
+            break
         kk = k or max(nrot, 1)
         if k is not None and k >= nrot:
             continue
@@ -269,7 +380,7 @@ def pauli_optimize_rounds(n, prims, rounds=3, budget=120.0, **kw):
     kf = kw.get('key') or (lambda n_, p: cx_cost(p))
     cur = pauli_optimize(n, prims, **kw)
     for _ in range(rounds - 1):
-        if time.time() - t0 > budget:
+        if time.time() - t0 > budget or work_exhausted():
             break
         nxt = pauli_optimize(n, cur, **kw)
         if kf(n, nxt) >= kf(n, cur):
