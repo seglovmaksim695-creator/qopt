@@ -2,136 +2,90 @@
 
 Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.8.0; 0.5.0 to 0.7.0 were not released separately.
 
-## 0.11.0.dev0 — unreleased
+## 0.10.0 — unreleased (release candidate `0.10.0.dev0`; nothing of this is published)
 
-### Added (R4, merged by M4)
-* **`qoptct rot optimize IN -o OUT [--report r.json]`**: phase folding, Clifford-angle cleanup, inverse cancellation and a CX pass; the output is
-  proved against the input (otherwise the input is written, exit 2). **`QoptRotPass`** (Qiskit): circuits with Rz/P/Rx/Ry/U/CP and free
-  Parameters are no longer walls.
-* **`QoptRotPass` labels use the rigorous bound of `qoptct.rot.epsilon`** (R4 had `proved-eps`, an angle tolerance of 1e-10 without a strict
-  estimate). `proved-exact` only when the total bound is 0; otherwise `proved-within-eps` with the number in `last["epsilon"]`: cost of
-  reading the input floats near pi*p/2^k as exact multiples + bound of the returned Qiskit floats against the exact twin + extra bound of the
-  Pauli-frame prover. A run is replaced only while the running total stays <= `max_eps` (parameter, default 1e-12). No strict bound
-  (for example a Parameter coefficient that is not exactly representable) -> the run is left alone. `require_proof=True` accepts only these two labels.
+This one entry replaces the two internal entries "0.9.0.dev0" and "0.11.0.dev0". Those numbers were labels of development stages,
+never releases; everything below goes out as 0.10.0. Published so far: 0.8.0 (2026-11-24, PyPI).
 
-### Changed (FIX5, after audit AUD5)
-* **`rot check` / `rot synth` / `verify_synth`: the difference between our exact reading and Qiskit's float reading of the input and of the
-  output is added to the rigorous bound** (`reader_discrepancy` in every `rot fold|check|synth` and `dyadic prove` report). Before, a
-  circuit could get `PROVED (exact)` while the Qiskit reading was 1.7e-11 away at eps 1e-12 (`h; rz(pi*100000)` against `h`).
-  `PROVED (exact)` only at discrepancy 0, otherwise `PROVED-WITHIN-EPS` if the bound including the discrepancy is <= eps, else `NOT_PROVED`.
-  `qoptct.stdgate.check` returns `discrepancy` (exact Fraction or None).
-* **Hardware mode: `proved-qcec` is renamed `checked-qcec`** and is no longer a proof (QCEC has a tolerance of about 1e-8). `--require-proof`
-  accepts only exact `proved-*` labels (none exists for hardware circuits); the new flag `--require-qcec` accepts `checked-qcec`.
-  QCEC "not equivalent" with a passing numerical check is now `unverified` (it was `checked-numeric`).
-* `checked-numeric` is stricter: 1 - |<a|b>| <= 1e-12 on 4 random states (was |abs - 1| <= 1e-6 on 2; single precision above 24 qubits is gone;
-  the limit is 24 used qubits instead of 26).
+### Security-relevant fixes for 0.8.0 (read this first)
 
-### Added
-* **Hardware mode (`qoptct hw`): formal check of the result.** `qoptct.hw.formal.verify_formal`: QCEC equivalence with the qubit layout and
-  the output permutation (ancillas start and end in |0>) up to 12 used qubits; ECR/CZ/SX/RZ are rewritten exactly to {u, cx, swap} first
-  (QCEC does not know ECR). Label `HwResult.verification`: `checked-qcec` (was `proved-qcec` before FIX5) | `checked-numeric` | `unverified`. QCEC's `not_equivalent` is
-  cross-checked numerically (a false answer was seen on a 4000-gate random circuit) and is then never called a proof.
-* **Fast mode is the default** (`mode="fast"`): reproducible work budget (3 Qiskit seeds, router 4 model seconds per variant, logical step in
-  its fast mode), `--deep` for the old wall-clock budgets; `HwResult.reproducible`.
-* `--require-proof`, `--allow-unverified`, `--formal-qubits`; an unverified result is no longer written (exit 3) unless `--allow-unverified` (exit 2).
-* Qiskit result moved to the best region (`qiskit+reloc` candidate) and exact-fidelity re-ranking in `relocate` (from the hw1 prototype).
-* README: what "better" means in hardware mode (model, not hardware), comparison with the same region polish for the competitors.
+In plain words: in the cases below the published 0.8.0 said PROVED (exit code 0), or `verified`, although the circuit that Qiskit
+reads from the file is a different one. All of them were found by our own independent audits after the release and reproduced on the
+published 0.8.0. All of them need an unusual input (a special way of writing angles, several statements on one line, a file name with
+a line break, a user-defined gate with a library name); in the audits these inputs were written by hand. Ordinary files from
+Qiskit, Feynman `.qc` benchmarks or the shipped results are not known to be affected. If you kept a PROVED or `verified` answer of
+0.8.0 for a file of one of these kinds, run it again with 0.10.0.
 
-## 0.9.0.dev0 — unreleased
+| id | what 0.8.0 did | who is affected | now |
+|---|---|---|---|
+| FIX6 / H1b | The Qiskit plugin `QoptPass` took a user-defined gate with a standard name (`t`, `tdg`, `cx`, ...) for the library gate and could replace it, and the result was reported as verified. Reproduced on 0.8.0: a user gate `t` whose body is H was replaced (`replaced` 1, `verified` True, Qiskit distance 0.765); a user `cx` that is a CZ (distance 1.41); a user `tdg` that is S (1.85) | Users of the transpiler plugin or of `QoptPass` on circuits that contain their own gate classes with standard names. Circuits made only of Qiskit library gates are not affected | A gate counts as standard only if it is exactly the Qiskit library class (controlled gates: also the same `ctrl_state`); any other gate is left alone ("wall") |
+| H2 | `qoptct dyadic prove` read the OpenQASM 3 angle `1/2*pi` as pi/2. In OpenQASM 3 `1/2` of two integers is 0 (Qiskit reads `p(1/2*pi)` as `p(0)`): PROVED equal to `s` for a circuit that is not `s` | Users of `dyadic prove` with OpenQASM 3 files that contain integer fractions in angles | Angle expressions are read by the types of the standard; the answer is UNKNOWN with the reason |
+| H4 | `qoptct prove` skipped a gate written on the same line as `OPENQASM`, `include`, `qubit` or `barrier`: PROVED for a circuit with one more gate (`x q[1]`). The precedence of `^` and `&` in conditions was also wrong (no false PROVED seen) | Users of `qoptct prove` with hand-written or machine-written files that put several statements on a header line | The statements are split at `;`; the answer for the audit example is REFUTED |
+| H5 | `dyadic prove` computed an angle such as `(1e20 + pi/4) - 1e20` exactly (pi/4), while every float reader gets 0: PROVED equal to `t` | Users of `dyadic prove` with files that contain huge intermediate numbers | Numbers or intermediate values above 2^20, functions (sin, cos, ...) and division by pi are refused: UNKNOWN |
+| H6 | `kprove` (engine `exact2`), `aprove`, `dyadic prove` (`--reference`, `--qft`) and `python -m qoptct.verify` / `verify.prove` took a file NAME that contains a line break for the circuit text: PROVED, exit code 0, for an EMPTY file whose name spells a gate list. `qoptct prove` itself and `kprove` with the default engine `auto` were not affected in the audit example (REFUTED), but `auto` is not known to be safe | Only scripts that pass file names with line breaks, for example names taken from untrusted input | A path is always a file; text is passed only as `qoptct.qsource.QasmText`; a string that looks like OpenQASM text is refused |
+| wording | README 0.8 called every unitary output "proven", but for 11 to 26 qubits the default mode also accepted a result after a numerical check on 2 random states when PyZX did not finish (found by S1) | Everyone who read "proven" for a unitary result above 10 qubits | Every report has `verification`: `proved-exact`, `proved-zx`, `checked-numeric` (NOT a proof), `input-returned`; use `--require-proof` to insist |
+
+Found and fixed before any release (the code did not exist in 0.8.0; listed because the same kinds of mistakes could appear elsewhere):
+`rot fold` on OpenQASM 3 wrote large constants as `n/d` of integers (integer division by the standard) and checked the file with its own
+reader (AUD1, K1); the angle tolerance was per gate, so 8000 small errors could add up to 1.6e-7 rad and still be PROVED (AUD3, H7);
+`rot check` / `rot synth` gave `PROVED (exact)` while Qiskit's float reading differed by 1.7e-11 (AUD5, H1); the hardware label
+`proved-qcec` called a QCEC answer a proof although QCEC has a tolerance of about 1e-8 (AUD5, H2), now `checked-qcec`; the block
+certificate trusted a gate by its name (AUD6, H2) and `check --perm` appended a text `swap` that a user could redefine (AUD6, H3).
 
 ### Added
-* **`--fast`** (`qoptct optimize X.qc --fast`, `qoptct.optimize(path, fast=True)`): a cheap subset of the portfolio programs in the order of
-  gain per second, the exact path-sum prover first, no CX post-pass; 23 Amy benchmarks in about 1/7 of the time of the default mode
-  for about 4 % more CX (table in README, "Speed modes"). `--fast-sec` sets its work budget.
-* **Reproducible `--fast`**: the budget is counted in model seconds (`qoptct.fast.TIME_MODEL`), not by the wall clock, so the same input
-  gives byte-identical output at any machine load (0.8-dev gave 283 or 301 CX on `adder_8`). The wall clock is used only for emergency caps
-  (6 x the budget); if one fires the report says `fast.reproducible: false`. `--fast-clock` restores the clock budget.
-* **Verification labels.** Every report has `verification` (and `final.verification`): `proved-exact` (exact path-sum prover),
-  `proved-zx` (PyZX), `checked-numeric` (numerical check: random states or a floating-point comparison of the matrices; NOT a proof),
-  `input-returned`. `qoptct.prove_how(c, ref, n)` returns the label; `qoptct.is_proof(label)`.
-* **`--require-proof` for the unitary modes** (default, `--fast`, `--net`, `--post`, CX post-pass, Python `require_proof=True`, Qiskit plugin):
-  a result without a proof is not returned, the input is. Before 0.9 it applied to module results above 22 qubits only.
-* Qiskit plugin: `QoptPass(fast=True, fast_sec=None, require_proof=True)`; the original part of the circuit is written to a temporary `.qc` and
-  handed to the exact prover (hundreds of times faster than proving against a re-written copy); `QoptPass.last["verification"]`.
-* `save_qc` writes Toffoli (`ccx`) gates.
-
-### False PROVED answers in the published 0.8.0 (found by the audits of 0.9, fixed in 0.9)
-In plain words: in the cases below 0.8.0 answered PROVED (exit code 0) although the file, as Qiskit reads it, is a different
-circuit. All of them need an unusual file: a special way of writing angles, several statements on a header line, or a file
-name with a line break; in the audits such files were written by hand.
-* **H2** — `dyadic prove` read the OpenQASM 3 expression `1/2*pi` as pi/2; in OpenQASM 3 `1/2` of two integers is 0 (Qiskit reads
-  `p(1/2*pi)` as `p(0)`), so a circuit was proved equal to `s` that is not `s`.
-* **H4** — `qoptct prove` skipped a gate written on the same line as `OPENQASM` / `include` / `qubit` / `barrier`: PROVED for a
-  circuit that has one more gate (`x q[1]`).  (The operator precedence of `^` and `&` in conditions was also wrong; that gave no
-  false PROVED in the audit and is fixed as well.)
-* **H5** — `dyadic prove` computed angles such as `(1e20 + pi/4) - 1e20` exactly (pi/4), while every float reader gets 0:
-  PROVED equal to `t`.
-* **H6** — `kprove` with the default engine (and `--engine exact2`) took a file NAME that contains a line break for the circuit
-  text itself; so did `aprove` / `kprove --engine algebra` and `dyadic prove` (`--reference` and `--qft`).  Confirmed on 0.8.0:
-  PROVED, exit code 0, for an EMPTY file whose name spells a CNOT, a Toffoli gadget, `out == x`, or an H gate.  Only paths that
-  contain line breaks were affected (for kprove also starting with `//`); the subcommand `qoptct prove` was not affected, but
-  `python -m qoptct.verify NAME REF.qc` (and `verify.prove` from Python) with such a path WAS: PROVED, exit code 0 (reproduced by
-  the audit AUD4 on v0.8.0).  For `kprove` in 0.8.0 the audit reproduced the false PROVED with `--engine exact2`; with the
-  default engine (`auto`) the same example gave REFUTED (the engine choice depends on the form of the circuit, so `auto` is not
-  known to be safe).
-H3 and H7 concern parts that are new in 0.9 (`rot fold`, the standard-reading gate) and were never in a release.
-
-### Fixed
-* **A path is always a file** (audit AUD3, H6).  `kprove` (engines `exact2` and `algebra`, including the default `auto`), `aprove`
-  and `dyadic prove` took a file NAME that contains a newline for the OpenQASM text itself (e.g. `//dir/\nOPENQASM 3;\n...`, whose first
-  line is a `//` comment), while the standard-reading gate looked at the file's content: PROVED (exit code 0) for a circuit that
-  is not the file.  Now every command reads the file once and gives exactly that text to the gate and to the prover (kprove's
-  engines work on private copies of it).  In Python a `str` / `os.PathLike` is a path; text is passed explicitly as
-  `qoptct.qsource.QasmText(text)` (`exact2.prove_degree2`, `algebra.aprove`, `compose.lift` / `verify_kaliski` / `verify_ecadd`,
-  `dyadic.prove_qasm`; `dyadic.parse_qasm` takes text only).  `qoptct.verify.prove` first kept accepting text as a plain
-  string unless a file of that name existed; that left a hole (AUD4, finding 1: a file planted in the working directory with the
-  name of the text was proved instead of the text), closed in 0.9: a plain `str` is ALWAYS a path in `verify.prove`,
-  `check_dense`, `check_sparse` and `check_big`; text only as `QasmText` or `verify.prove_text`.  A plain `str` that looks like OpenQASM text (a line break, starts with
-  `OPENQASM`) is refused (UNKNOWN / ValueError), even if a file of that name exists.  The optimizer passes text to its
-  child processes explicitly (`call_contrib` carries `QasmText` through JSON).
-* **One angle tolerance for the whole circuit** (audit AUD3, H7).  The gate compared every angle with 1e-9 rad separately, so the
-  rounding of many gates could add up: 8000 copies of `p(((141543.4163764 + 0.3303083) - 141543.7466847 + 0.25)*pi)` were folded
-  by `rot fold` and PROVED, while Qiskit's reading of the input and the written output differ by 1.6e-7 rad.  Now the SUM of the
-  differences over all angles of the circuit must be <= 1e-9 rad (otherwise UNKNOWN / NOT_PROVED); the matrix comparison (circuits
-  of a different gate structure, <= 10 qubits) no longer has Qiskit's relative tolerance (rtol 1e-5); since AUD4 (finding 4) the
-  tolerance is on the operator norm of the difference (<= 1e-9, after aligning the global phase where the phase is not checked),
-  not on every entry: an entry-wise 1e-9 allows a norm of up to about 1e-6 at 10 qubits.
-* `qoptct kprove` on a file it cannot read (for example OpenQASM 2 with `qreg`) crashed with exit code 1, which means REFUTED; it
-  now answers ERROR with exit code 3 (input error), as `--help` says.
-* **One standard-reading gate for every command that reads OpenQASM text and may say PROVED** (audit AUD2: H3, H4, H5).
-  `rot fold`, `dyadic prove`, `prove`, `kprove` and `aprove` pass `qoptct.stdgate`: angle expressions with a number or an
-  intermediate value above 2^20, any function (sin, cos, sqrt, ...) or a division by pi are refused; the text is read by Qiskit
-  (for angle-free files with conditions Qiskit does not read, `c[0] ^ c[1] && c[2]`, by the openqasm3 reference parser) and
-  compared gate by gate with an ABSOLUTE angle tolerance modulo 2 pi (the difference is computed exactly; since AUD3 H7 above one
-  tolerance for the whole circuit), or as matrices up to 10 qubits.  Otherwise the answer is UNKNOWN / NOT_PROVED with the reason.  Before: a relative tolerance hid `u1(1e20+1000.5)`,
-  `p((1e20+pi/4)-1e20)` was proved equal to `t`, `1/pi` and `tan(pi/8)` were read as 0 and -1 by rot, and `qoptct prove` skipped a
-  gate written on the same line as `OPENQASM` / `include` / `qubit` / `barrier`.  The verify parser now splits statements at `;` and
-  gives `&` precedence over `^` in conditions (OpenQASM 3).  `dyadic --exact-phase` needs OpenQASM 3 without U/u3/u2.
-  The Kaliski n = 256 canary evidence was regenerated for the changed `qoptct/verify` (22 counted, 13 targeted, as before;
-  again after the AUD3 fixes, the same counts).
-* **`qoptct rot fold` / `qoptct dyadic prove` and OpenQASM 3 integer division** (audit AUD1). In OpenQASM 3 `n/d` of two integer
-  literals is integer division (Qiskit reads `7/2` as 3). `rot fold` wrote large exact constants as `n/d` and read them back as exact
-  fractions, so it answered PROVED for a file that every standard reader reads as another circuit; `dyadic prove` read `1/2*pi` as pi/2.
-  Now: OpenQASM 3 angle expressions are read by their types (a non-exact integer quotient, `^` (XOR), integers above 2**53 and
-  `float[32]` are refused as unsupported); the writer never writes `n/d` of integers (exact constants as sums of floats or `n.0/d.0`);
-  `rot fold` reads the input and the written output a second time with Qiskit and answers PROVED only when both readings agree with
-  ours (otherwise the input is written, exit code 2). `ctrl @` over `U` / `u3` / `u2` is refused (the standard and Qiskit differ by a
-  controlled phase). Reports (`optimize`, `rot fold`, the Qiskit plugin) state `up_to_global_phase`.
-* **Memory of the default mode on large circuits.** The resident-size cap of a module child (`call_contrib(max_rss_mb=...)`) measured only
-  the direct child, but the exact prover works in grandchild processes: on a 202-qubit adder (`cuccaro_100`) the proof grew to 2-3 GB and the
-  whole run was killed from outside after ~16 minutes (and the cap of `--fast` did not work either). The cap now counts the whole process tree
-  (`qoptct.qopt_core._tree_rss_kb`); the CX post-pass and the candidate sources have a cap of their own (`QOPT_CXPASS_MAX_MB`, 1500). A proof
-  that meets the cap ends as UNKNOWN, the next candidate is tried (the best three in turn, then up to `QOPT_FALLBACK_TRIES` = 3 further ones
-  for `QOPT_FALLBACK_PROVE_SEC` = 60 s each), and if nothing is proved the input is returned.
+* **Circuits with arbitrary rotation angles: the `qoptct rot` family** (OpenQASM 2 and 3, Qiskit circuits, exact angles and free parameters):
+  `rot fold` (merge rotations), `rot optimize` (fold + Clifford-angle cleanup + inverse cancellation + CX pass; `--blocks`: re-synthesis of
+  two-qubit blocks, only if the CX count gets strictly smaller), `rot pauli` (Pauli-rotation re-synthesis: Clifford times Pauli rotations,
+  windows re-synthesised with Rustiq, proved by the exact Pauli-frame normal form), `rot check` and `rot synth` (rigorous bound of the
+  distance, label `PROVED-WITHIN-EPS`; `rot synth` turns arbitrary rotations into Clifford+T with a total error bound). Every output is
+  proved against its input or the input is written back (exit code 2).
+* **`qoptct check IN OUT [--eps E] [--perm P]`**: is the output of ANOTHER compiler (Qiskit, TKET, PyZX, ...) equal to its input?
+  Answers PROVED, PROVED-WITHIN-EPS, REFUTED (with a counterexample) or UNKNOWN; exit code 0 only for the first two. The permutation of the
+  output qubits is never guessed (`--perm`). There is a GitHub Action example in `docs/github-action-check.yml`.
+* **`QoptRotPass`** (Qiskit): circuits with Rz/P/Rx/Ry/U/CP and free Parameters. Labels `proved-exact` (total bound 0) or
+  `proved-within-eps` (bound in `last["epsilon"]`, at most `max_eps`, default 1e-12). A run without a strict bound is left alone.
+* **`--fast`** (`qoptct optimize X.qc --fast`, `qoptct.optimize(path, fast=True)`): a cheap, reproducible subset of the portfolio, the
+  exact prover first, no CX post-pass. Its budget is counted in model seconds, not by the wall clock, so the same input gives the same
+  file on any machine load, except when an emergency wall-clock cap fires (the process was suspended for a long time); then the report
+  says `fast.reproducible: false`. `--fast-clock` restores the clock budget.
+* **Verification labels** in every report: `proved-exact`, `proved-zx`, `checked-numeric`, `input-returned`; `qoptct.prove_how`,
+  `qoptct.is_proof`. **`--require-proof`** now also for the unitary modes (default, `--fast`, `--net`, `--post`, Python, plugin).
+* **Hardware mode (`qoptct hw`): formal check of the result** with the qubit layout and the output permutation up to 12 used qubits (MQT
+  QCEC). Labels `checked-qcec`, `checked-numeric`, `unverified`; none of them is a proof. An unverified result is not written (exit code
+  3) unless `--allow-unverified`; `--require-qcec`. Fast mode is the default (`--deep` for the old wall-clock budgets); the result of
+  Qiskit is moved to the best-calibrated region of the chip; `HwResult.reproducible`.
+* Qiskit plugin: `QoptPass(fast=True, fast_sec=None, require_proof=True)`, `QoptPass.last["verification"]`; the original part is
+  handed to the exact prover as a temporary `.qc` file (much faster than proving against a re-written copy). `save_qc` writes `ccx`.
+* One reader for every command that can say PROVED about an OpenQASM file (`qoptct.stdgate`): see "What PROVED means for an OpenQASM
+  file" in the README.
 
 ### Changed
-* **Honest wording.** The default mode used to accept a result for 11-26 qubits after a numerical check on two random states when PyZX did
-  not finish, while README 0.8 called every unitary output "proven". Now the exact prover is tried first for every size (also <= 10 qubits,
-  where only a floating-point matrix comparison was made), a result that passed only a numerical check is labelled `checked-numeric`, and
-  README, `--help` and the plugin docstring say "proved" only for `proved-exact` / `proved-zx`.
 * The Qiskit plugin uses `--fast` by default and replaces a part only with a proof (`require_proof=True`).
-* The fast-mode cache key includes the budget mode; a cached result is proved again before it is returned and is ignored under
-  `--require-proof` if the new check is only numerical.
+* The exact prover is tried first for every circuit size, also up to 10 qubits (before only a floating-point matrix comparison).
+* `checked-numeric` is stricter: 1 - |<a|b>| <= 1e-12 on 4 random states (before: |abs - 1| <= 1e-6 on 2); the limit is 24 used qubits
+  (before 26; no single precision above 24).
+* `rot check` / `rot synth` / `dyadic prove` reports carry `reader_discrepancy`: the difference between our exact reading and Qiskit's
+  float reading is part of the bound. `PROVED (exact)` only when it is 0.
+* The memory cap of module children counts the whole process tree (a 202-qubit adder had grown to 2-3 GB under the old cap).
+* The fast-mode cache key includes the budget mode; a cached result is proved again before it is returned.
+
+### Fixed
+* `kprove` on a file it cannot read (for example OpenQASM 2 with `qreg`) answers ERROR with exit code 3 (it crashed with exit code 1,
+  which means REFUTED).
+* Hardware formal check, `test_formal_ancilla_must_return_to_zero_but_may_be_a_control` was not deterministic: for a CORRECT circuit
+  whose ancilla is used as a control, QCEC's simulation checker sometimes won the race of its parallel checkers and said
+  `not_equivalent` (29 of 40 repeats `checked-qcec`, 11 of 40 `unverified`; the error was only on the safe side). The QCEC seed is fixed, and
+  a `not_equivalent` is asked once more of the exact alternating checker; its `equivalent` counts only if the numerical check agrees.
+  A wrong circuit is still refuted on every call (dirty ancilla, wrong permutation: 160 of 160 repeats).
+
+### Known limits of this release (details in README, "Limitations")
+* `rot pauli` and `rot optimize --blocks` do not help everywhere: no gain on QNN, `vqe_real_amp`, `vqe_su2`; rotation counts and the
+  depth often get worse (`qaoa_30`: depth 207 -> 684 with `rot pauli`); `rot pauli` takes up to 313 s per circuit.
+* On QASMBench Qiskit O3 and TKET beat plain `rot optimize` in CX; `rot optimize --blocks` closes the gap in CX only (and is not the default).
+* `qoptct check` proves few outputs of other compilers when the circuit is rewritten deeply; 53 of 327 pairs end UNKNOWN.
+  Qiskit O3 on QFT-16 returns a circuit at distance 2.4e-5 from its input (it seems to drop small rotations; whether that is documented was
+  not checked): `qoptct check` with the default eps 1e-12 does not accept it.
+* All hardware numbers are model figures from fake backends; the one real-chip experiment was a draw.
 
 ## 0.8.0 — 2026-11-24
 

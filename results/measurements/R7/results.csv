@@ -1,0 +1,212 @@
+circuit,tool,cx,arb,t,depth,time_s,verified,check,stage
+qaoa_10_num,input,104,72,0,72,0.408,True,equal,None
+qaoa_10_num,ours,104,72,0,76,1.137,True,equal,full
+qaoa_10_num,pauli,80,72,0,95,90.643,True,equal,pauli
+qaoa_10_num,qiskit_o3,104,72,0,82,0.434,True,equal,None
+qaoa_10_num,qiskit_lit,104,92,0,117,0.543,True,equal,None
+qaoa_10_num,tket,104,72,0,176,1.7,True,equal,None
+qaoa_10_num,tket_ps,106,72,0,180,1.894,True,equal,None
+qaoa_10_sym,input,104,72,0,72,0.508,True,equal,None
+qaoa_10_sym,ours,104,72,0,76,1.602,True,equal,full
+qaoa_10_sym,pauli,80,72,0,95,86.415,True,equal,pauli
+qaoa_10_sym,qiskit_o3,104,72,0,82,0.439,True,equal,None
+qaoa_10_sym,qiskit_lit,104,84,0,90,0.526,True,equal,None
+qaoa_20_num,input,368,224,0,138,0.49,True,equal,None
+qaoa_20_num,ours,356,224,0,174,3.374,True,equal,full
+qaoa_20_num,pauli,295,224,0,261,226.379,True,equal,pauli
+qaoa_20_num,qiskit_o3,368,224,0,148,0.502,True,equal,None
+qaoa_20_num,qiskit_lit,368,264,0,224,1.082,True,equal,None
+qaoa_20_num,tket,368,224,0,330,3.419,True,equal,None
+qaoa_20_num,tket_ps,461,224,0,449,4.702,True,equal,None
+qaoa_30_num,input,840,480,0,207,0.521,True,equal,None
+qaoa_30_num,ours,833,480,0,372,6.726,True,unchecked:qcec EquivalenceCriterion.no_information,full
+qaoa_30_num,pauli,738,480,0,684,313.295,True,unchecked:qcec EquivalenceCriterion.no_information,pauli
+qaoa_30_num,qiskit_o3,840,480,0,217,0.609,False,unchecked:qcec EquivalenceCriterion.no_information,None
+qaoa_30_num,qiskit_lit,840,540,0,340,1.697,False,unchecked:qcec EquivalenceCriterion.no_information,None
+qaoa_30_num,tket,840,480,0,491,6.077,False,unchecked:qcec EquivalenceCriterion.no_information,None
+qaoa_30_num,tket_ps,990,480,0,827,9.486,False,unchecked:qcec EquivalenceCriterion.no_information,None
+qaoa_5_num,input,24,22,0,24,0.519,True,equal,None
+qaoa_5_num,ours,24,22,0,28,0.867,True,equal,full
+qaoa_5_num,pauli,21,22,0,48,22.177,True,equal,pauli
+qaoa_5_num,qiskit_o3,24,22,0,34,0.866,True,equal,None
+qaoa_5_num,qiskit_lit,24,32,0,42,0.806,True,equal,None
+qaoa_5_num,tket,24,22,0,64,1.364,True,equal,None
+qaoa_5_num,tket_ps,24,22,0,65,1.339,True,equal,None
+qaoa_5_sym,input,24,22,0,24,0.478,True,equal,None
+qaoa_5_sym,ours,24,22,0,28,0.973,True,equal,full
+qaoa_5_sym,pauli,20,22,0,39,20.632,True,equal,pauli
+qaoa_5_sym,qiskit_o3,24,22,0,34,0.457,True,equal,None
+qaoa_5_sym,qiskit_lit,24,26,0,55,0.45,True,equal,None
+qb_small_qaoa_n3,input,6,6,0,11,0.443,True,equal,None
+qb_small_qaoa_n3,ours,4,6,0,11,0.533,True,equal,full
+qb_small_qaoa_n3,pauli,4,6,0,11,3.609,True,equal,optimize-full
+qb_small_qaoa_n3,qiskit_o3,6,6,0,16,0.585,True,equal,None
+qb_small_qaoa_n3,qiskit_lit,6,7,1,22,0.609,True,equal,None
+qb_small_qaoa_n3,tket,6,6,0,26,1.437,True,equal,None
+qb_small_qaoa_n3,tket_ps,6,6,0,31,1.488,True,equal,None
+qb_small_qaoa_n6,input,54,120,0,197,0.591,True,equal,None
+qb_small_qaoa_n6,ours,54,54,0,249,0.859,True,equal,full
+qb_small_qaoa_n6,pauli,34,30,0,57,71.082,True,equal,pauli
+qb_small_qaoa_n6,qiskit_o3,36,77,0,62,0.562,True,equal,None
+qb_small_qaoa_n6,qiskit_lit,36,77,0,60,0.787,True,equal,None
+qb_small_qaoa_n6,tket,36,60,0,117,1.838,True,equal,None
+qb_small_qaoa_n6,tket_ps,58,31,0,170,1.931,True,equal,None
+qb_small_vqe_n4,input,9,32,0,27,0.521,True,equal,None
+qb_small_vqe_n4,ours,9,32,0,39,0.549,True,equal,full
+qb_small_vqe_n4,pauli,9,32,0,39,17.619,True,equal,optimize-full
+qb_small_vqe_n4,qiskit_o3,9,32,0,23,0.485,True,equal,None
+qb_small_vqe_n4,qiskit_lit,68,40,2,139,0.599,True,equal,None
+qb_small_vqe_n4,tket,9,33,0,27,1.491,True,equal,None
+qb_small_vqe_n4,tket_ps,36,37,0,122,1.706,True,equal,None
+qnn_10_num,input,9,40,0,15,0.429,True,equal,None
+qnn_10_num,ours,9,40,0,19,0.895,True,equal,full
+qnn_10_num,pauli,9,40,0,19,29.508,True,equal,optimize-full
+qnn_10_num,qiskit_o3,9,40,0,18,0.539,True,equal,None
+qnn_10_num,qiskit_lit,67,44,4,113,0.578,True,equal,None
+qnn_10_num,tket,9,40,0,19,1.449,True,equal,None
+qnn_10_num,tket_ps,120,40,0,276,2.054,True,equal,None
+qnn_10_sym,input,9,40,0,15,0.454,True,equal,None
+qnn_10_sym,ours,9,40,0,22,1.223,True,equal,full
+qnn_10_sym,pauli,9,40,0,22,30.475,True,equal,optimize-full
+qnn_10_sym,qiskit_o3,9,40,0,24,0.514,True,equal,None
+qnn_10_sym,qiskit_lit,69,42,6,120,0.51,True,equal,None
+qnn_20_num,input,19,80,0,25,0.482,True,equal,None
+qnn_20_num,ours,19,80,0,29,1.368,True,equal,full
+qnn_20_num,pauli,19,80,0,29,72.177,True,equal,optimize-full
+qnn_20_num,qiskit_o3,19,80,0,28,0.531,True,equal,None
+qnn_20_num,qiskit_lit,127,84,24,254,0.718,True,equal,None
+qnn_20_num,tket,19,80,0,29,1.644,True,equal,None
+qnn_20_num,tket_ps,463,80,0,773,5.899,True,equal,None
+qnn_30_num,input,29,120,0,35,0.553,True,equal,None
+qnn_30_num,ours,29,120,0,39,1.824,True,unchecked:qcec EquivalenceCriterion.no_information,full
+qnn_30_num,pauli,29,120,0,39,131.079,True,unchecked:qcec EquivalenceCriterion.no_information,optimize-full
+qnn_30_num,qiskit_o3,29,120,0,38,0.513,False,unchecked:qcec EquivalenceCriterion.no_information,None
+qnn_30_num,qiskit_lit,187,124,44,394,0.612,False,unchecked:qcec EquivalenceCriterion.no_information,None
+qnn_30_num,tket,29,120,0,39,1.867,False,unchecked:qcec EquivalenceCriterion.no_information,None
+qnn_30_num,tket_ps,1008,120,0,1480,11.41,False,unchecked:qcec EquivalenceCriterion.no_information,None
+qnn_5_num,input,4,20,0,10,0.541,True,equal,None
+qnn_5_num,ours,4,20,0,14,0.766,True,equal,full
+qnn_5_num,pauli,4,20,0,14,13.098,True,equal,optimize-full
+qnn_5_num,qiskit_o3,4,20,0,13,0.512,True,equal,None
+qnn_5_num,qiskit_lit,20,24,4,54,0.572,True,equal,None
+qnn_5_num,tket,4,20,0,14,1.381,True,equal,None
+qnn_5_num,tket_ps,33,20,0,101,1.539,True,equal,None
+qnn_5_sym,input,4,20,0,10,0.484,True,equal,None
+qnn_5_sym,ours,4,20,0,17,0.932,True,equal,full
+qnn_5_sym,pauli,4,20,0,17,12.889,True,equal,optimize-full
+qnn_5_sym,qiskit_o3,4,20,0,19,0.427,True,equal,None
+qnn_5_sym,qiskit_lit,22,22,6,61,0.432,True,equal,None
+vqe_real_amp_10_num,input,27,40,0,17,0.514,True,equal,None
+vqe_real_amp_10_num,ours,27,40,0,33,1.221,True,equal,full
+vqe_real_amp_10_num,pauli,27,40,0,33,34.909,True,equal,optimize-full
+vqe_real_amp_10_num,qiskit_o3,27,44,0,31,0.479,True,equal,None
+vqe_real_amp_10_num,qiskit_lit,216,42,17,285,0.593,True,equal,None
+vqe_real_amp_10_num,tket,27,40,0,33,1.651,True,equal,None
+vqe_real_amp_10_num,tket_ps,233,40,0,633,3.143,True,equal,None
+vqe_real_amp_10_sym,input,27,40,0,17,0.519,True,equal,None
+vqe_real_amp_10_sym,ours,27,40,0,33,1.656,True,equal,full
+vqe_real_amp_10_sym,pauli,27,40,0,33,35.02,True,equal,optimize-full
+vqe_real_amp_10_sym,qiskit_o3,27,40,0,29,0.526,True,equal,None
+vqe_real_amp_10_sym,qiskit_lit,216,52,17,290,0.54,True,equal,None
+vqe_real_amp_20_num,input,57,80,0,27,0.529,True,equal,None
+vqe_real_amp_20_num,ours,57,80,0,43,2.118,True,equal,full
+vqe_real_amp_20_num,pauli,57,80,0,43,89.736,True,equal,optimize-full
+vqe_real_amp_20_num,qiskit_o3,57,80,0,39,0.56,True,equal,None
+vqe_real_amp_20_num,qiskit_lit,550,82,59,719,0.658,True,equal,None
+vqe_real_amp_20_num,tket,57,80,0,43,1.878,True,equal,None
+vqe_real_amp_20_num,tket_ps,902,80,0,1662,8.743,True,equal,None
+vqe_real_amp_30_num,input,87,120,0,37,0.575,True,equal,None
+vqe_real_amp_30_num,ours,87,120,0,53,3.221,True,unchecked:qcec EquivalenceCriterion.no_information,full
+vqe_real_amp_30_num,pauli,87,120,0,53,147.764,True,unchecked:qcec EquivalenceCriterion.no_information,optimize-full
+vqe_real_amp_30_num,qiskit_o3,87,120,0,51,0.65,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_real_amp_30_num,qiskit_lit,986,122,97,1237,0.734,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_real_amp_30_num,tket,87,120,0,53,2.707,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_real_amp_30_num,tket_ps,1981,120,0,3078,19.279,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_real_amp_5_num,input,12,20,0,12,0.538,True,equal,None
+vqe_real_amp_5_num,ours,12,20,0,28,0.974,True,equal,full
+vqe_real_amp_5_num,pauli,12,20,0,28,15.062,True,equal,optimize-full
+vqe_real_amp_5_num,qiskit_o3,12,24,0,25,0.552,True,equal,None
+vqe_real_amp_5_num,qiskit_lit,67,22,9,133,0.585,True,equal,None
+vqe_real_amp_5_num,tket,12,20,0,28,1.56,True,equal,None
+vqe_real_amp_5_num,tket_ps,63,20,0,222,2.004,True,equal,None
+vqe_real_amp_5_sym,input,12,20,0,12,0.503,True,equal,None
+vqe_real_amp_5_sym,ours,12,20,0,28,1.105,True,equal,full
+vqe_real_amp_5_sym,pauli,12,20,0,28,15.008,True,equal,optimize-full
+vqe_real_amp_5_sym,qiskit_o3,12,20,0,24,0.464,True,equal,None
+vqe_real_amp_5_sym,qiskit_lit,68,32,8,136,0.509,True,equal,None
+vqe_su2_10_num,input,27,80,0,33,0.477,True,equal,None
+vqe_su2_10_num,ours,27,80,0,33,1.368,True,equal,full
+vqe_su2_10_num,pauli,27,80,0,33,54.491,True,equal,optimize-full
+vqe_su2_10_num,qiskit_o3,27,82,0,31,0.491,True,equal,None
+vqe_su2_10_num,qiskit_lit,295,95,15,353,0.58,True,equal,None
+vqe_su2_10_num,tket,27,81,0,73,1.583,True,equal,None
+vqe_su2_10_num,tket_ps,343,82,0,900,3.744,True,equal,None
+vqe_su2_10_sym,input,27,80,0,21,0.42,True,equal,None
+vqe_su2_10_sym,ours,27,80,0,33,1.803,True,equal,full
+vqe_su2_10_sym,pauli,27,80,0,33,52.5,True,equal,optimize-full
+vqe_su2_10_sym,qiskit_o3,27,80,0,33,0.51,True,equal,None
+vqe_su2_10_sym,qiskit_lit,301,80,20,350,0.581,True,equal,None
+vqe_su2_20_num,input,57,160,0,43,0.505,True,equal,None
+vqe_su2_20_num,ours,57,160,0,43,2.377,True,equal,full
+vqe_su2_20_num,pauli,57,160,0,43,110.775,True,equal,optimize-full
+vqe_su2_20_num,qiskit_o3,57,160,0,40,0.472,True,equal,None
+vqe_su2_20_num,qiskit_lit,729,185,55,784,0.746,True,equal,None
+vqe_su2_20_num,tket,57,161,0,103,1.896,True,equal,None
+vqe_su2_20_num,tket_ps,1154,162,0,2180,10.037,True,equal,None
+vqe_su2_30_num,input,87,240,0,53,0.581,True,equal,None
+vqe_su2_30_num,ours,87,240,0,53,3.52,True,unchecked:qcec EquivalenceCriterion.no_information,full
+vqe_su2_30_num,pauli,87,240,0,53,183.634,True,unchecked:qcec EquivalenceCriterion.no_information,optimize-full
+vqe_su2_30_num,qiskit_o3,87,240,0,49,0.558,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_su2_30_num,qiskit_lit,1265,275,95,1306,0.791,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_su2_30_num,tket,87,241,0,163,2.636,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_su2_30_num,tket_ps,2376,242,0,3732,20.926,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_su2_5_num,input,12,40,0,28,0.548,True,equal,None
+vqe_su2_5_num,ours,12,40,0,28,0.996,True,equal,full
+vqe_su2_5_num,pauli,12,40,0,28,14.615,True,equal,optimize-full
+vqe_su2_5_num,qiskit_o3,12,40,0,24,0.489,True,equal,None
+vqe_su2_5_num,qiskit_lit,95,50,6,169,0.564,True,equal,None
+vqe_su2_5_num,tket,12,41,0,38,1.461,True,equal,None
+vqe_su2_5_num,tket_ps,101,41,0,365,1.987,True,equal,None
+vqe_su2_5_sym,input,12,40,0,16,0.459,True,equal,None
+vqe_su2_5_sym,ours,12,40,0,28,1.156,True,equal,full
+vqe_su2_5_sym,pauli,12,40,0,28,15.384,True,equal,optimize-full
+vqe_su2_5_sym,qiskit_o3,12,40,0,28,0.501,True,equal,None
+vqe_su2_5_sym,qiskit_lit,103,40,10,166,0.497,True,equal,None
+vqe_two_local_10_num,input,135,40,0,41,0.501,True,equal,None
+vqe_two_local_10_num,ours,135,40,0,57,1.948,True,equal,full
+vqe_two_local_10_num,pauli,27,40,0,33,21.481,True,equal,pauli
+vqe_two_local_10_num,qiskit_o3,135,40,0,53,0.482,True,equal,None
+vqe_two_local_10_num,qiskit_lit,324,42,19,305,0.595,True,equal,None
+vqe_two_local_10_num,tket,135,40,0,57,2.322,True,equal,None
+vqe_two_local_10_num,tket_ps,261,40,0,673,3.238,True,equal,None
+vqe_two_local_10_sym,input,135,40,0,41,0.515,True,equal,None
+vqe_two_local_10_sym,ours,135,40,0,57,2.142,True,equal,full
+vqe_two_local_10_sym,pauli,27,40,0,33,20.0,True,equal,pauli
+vqe_two_local_10_sym,qiskit_o3,135,40,0,53,0.53,True,equal,None
+vqe_two_local_10_sym,qiskit_lit,322,52,17,305,0.529,True,equal,None
+vqe_two_local_20_num,input,570,80,0,81,0.501,True,equal,None
+vqe_two_local_20_num,ours,570,80,0,97,5.421,True,equal,full
+vqe_two_local_20_num,pauli,57,80,0,43,56.955,True,equal,pauli
+vqe_two_local_20_num,qiskit_o3,570,80,0,93,0.578,True,equal,None
+vqe_two_local_20_num,qiskit_lit,1063,82,59,755,0.554,True,equal,None
+vqe_two_local_20_num,tket,570,80,0,97,5.652,True,equal,None
+vqe_two_local_20_num,tket_ps,974,80,0,1765,9.014,True,equal,None
+vqe_two_local_30_num,input,1305,120,0,121,0.494,True,equal,None
+vqe_two_local_30_num,ours,1305,120,0,137,12.585,True,unchecked:qcec EquivalenceCriterion.no_information,full
+vqe_two_local_30_num,pauli,87,120,0,53,148.739,True,unchecked:qcec EquivalenceCriterion.no_information,pauli
+vqe_two_local_30_num,qiskit_o3,1305,120,0,133,0.48,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_two_local_30_num,qiskit_lit,2204,122,99,1288,0.651,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_two_local_30_num,tket,1305,120,0,137,12.469,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_two_local_30_num,tket_ps,2099,120,0,3265,20.107,False,unchecked:qcec EquivalenceCriterion.no_information,None
+vqe_two_local_5_num,input,30,20,0,21,0.556,True,equal,None
+vqe_two_local_5_num,ours,30,20,0,37,1.078,True,equal,full
+vqe_two_local_5_num,pauli,12,20,0,29,14.438,True,equal,pauli
+vqe_two_local_5_num,qiskit_o3,30,20,0,33,0.483,True,equal,None
+vqe_two_local_5_num,qiskit_lit,85,22,9,140,0.596,True,equal,None
+vqe_two_local_5_num,tket,30,20,0,37,1.78,True,equal,None
+vqe_two_local_5_num,tket_ps,70,20,0,251,2.033,True,equal,None
+vqe_two_local_5_sym,input,30,20,0,21,0.536,True,equal,None
+vqe_two_local_5_sym,ours,30,20,0,37,1.27,True,equal,full
+vqe_two_local_5_sym,pauli,12,20,0,29,13.703,True,equal,pauli
+vqe_two_local_5_sym,qiskit_o3,30,20,0,33,0.471,True,equal,None
+vqe_two_local_5_sym,qiskit_lit,84,32,8,141,0.527,True,equal,None
