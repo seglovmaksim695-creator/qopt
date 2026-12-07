@@ -247,7 +247,10 @@ def best_resynth(n, prims, post=None):
     from .opt import cx_cost
     best, log = None, []
     # work unit: one rotation sent through the four variants of Rustiq + Clifford synthesis (+1 per call)
-    _WORK[0] += 1 + sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
+    nr = sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
+    if _WORK[2] is not None and nr > _WORK[2]:
+        raise SynthFailed('window of %d rotations is above the budget limit %d' % (nr, _WORK[2]))
+    _WORK[0] += 1 + nr
     for oc in (True, False):
         for split in (True, False):
             order = 'time'
@@ -285,7 +288,7 @@ def _windows(prims, k, first=None):
 
 
 _WIN_CACHE = {}
-_WORK = [0, None]          # [resyntheses done, limit or None]: a budget counted in work, not seconds (reproducible)
+_WORK = [0, None, None]          # [resyntheses done, limit or None]: a budget counted in work, not seconds (reproducible)
 
 
 def clear_cache():
@@ -293,9 +296,11 @@ def clear_cache():
     _NET.clear()
 
 
-def set_work_limit(limit):
-    """Start a new work count; limit = maximal number of Rustiq resyntheses (None: unlimited)."""
-    _WORK[0], _WORK[1] = 0, limit
+def set_work_limit(limit, max_window=None):
+    """Start a new work count; limit = maximal work (rotations resynthesised; None: unlimited); max_window = a window
+    with more rotations is not resynthesised at all (Rustiq / normal form cost grows steeply: grover_10, 2465 rotations,
+    did not finish in 14 minutes)."""
+    _WORK[0], _WORK[1], _WORK[2] = 0, limit, max_window
 
 
 def work_exhausted():

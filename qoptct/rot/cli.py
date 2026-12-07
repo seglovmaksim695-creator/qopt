@@ -222,7 +222,7 @@ def frame_prover(n, out_prims, ref_prims, budget=60.0):
 
 # --fast: phase 1 = whole-circuit resynthesis repeated (<= rounds, budget `work`); phase 2 = windows ks2 (budget `work2`);
 # budgets are counted in rotations resynthesised (paulisynth.set_work_limit), not in seconds
-FAST = dict(work=4000, ks=(None,), rounds=8, opt_start=False, work2=500, ks2=(32, 16, 8, 4, 2, 1), rounds2=2)
+FAST = dict(work=4000, max_window=700, ks=(None,), rounds=8, opt_start=False, work2=500, ks2=(32, 16, 8, 4, 2, 1), rounds2=2)
 
 
 def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0, fast=None):
@@ -244,7 +244,7 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
         from .paulisynth import SynthFailed, best_resynth, clear_cache, network, set_work_limit
         clear_cache()                       # window cache is keyed by id(light): never carry it across calls
         fa = dict(FAST, **fast) if isinstance(fast, dict) else (FAST if fast else None)
-        set_work_limit(fa['work'] if fa else None)
+        set_work_limit(fa['work'] if fa else None, fa['max_window'] if fa else None)
         kw = dict(ks=fa['ks']) if fa else {}
 
         def key(p):
@@ -262,10 +262,10 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
             cur = pauli_optimize_rounds(n, start, rounds=fa['rounds'] if fa else 3, budget=pauli_budget / len(starts),
                                         post=light, final=light, **kw)
             if fa and fa['work2']:
-                set_work_limit(fa['work2'])
+                set_work_limit(fa['work2'], fa['max_window'])
                 cur = pauli_optimize_rounds(n, cur, rounds=fa['rounds2'], budget=pauli_budget / len(starts),
                                             post=light, final=light, ks=fa['ks2'])
-                set_work_limit(fa['work'])
+                set_work_limit(fa['work'], fa['max_window'])
             cur = optimize_prims(n, cur)
             if best is None or key(cur) < key(best):
                 best = cur
