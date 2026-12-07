@@ -669,6 +669,20 @@ In Qiskit: `QoptRotPass(max_eps="1e-12", require_proof=True)`.  After `run`, `la
 (total bound 0) or `proved-within-eps` and `last["epsilon"]` is the rigorous total bound (operator norm, up to a global phase,
 summed over the replaced runs); a run whose bound would push the total above `max_eps`, or that has no strict bound, is not replaced.
 
+### `rot pauli`: Pauli-rotation resynthesis (R7, in development)
+
+```
+qoptct rot pauli IN.qasm -o OUT.qasm [--report r.json] [--pauli-budget 120]
+```
+The circuit is written exactly as a Clifford times Pauli rotations (`qoptct.rot.pauliframe`); windows of k rotations are
+re-synthesised as a Pauli network (Rustiq, `qiskit.synthesis.synth_pauli_network_rustiq`, order kept up to commutation; its
+angles are placeholders replaced by the exact angles) followed by a Clifford fix-up (Qiskit Clifford synthesis).  A window is
+replaced only if it has fewer CX.  The written output is PROVED against the input by the exact Pauli-frame normal form only
+(same Clifford, same rotations in the same commutation order, equal exact angles; up to a global phase), with the same
+standard-reader checks as `rot optimize`.  It is used only if it has strictly fewer CX than the `rot optimize` result;
+otherwise that result is written (report `stage`: pauli | optimize-full | optimize-fold-only | none).  The number of rotations
+does not change (on VQE / QAOA / QNN no two rotations merge); the gain is in CX, the depth often grows.
+
 ### PROVED-WITHIN-EPS: `rot check` and `rot synth` (0.10, in development)
 
 ```

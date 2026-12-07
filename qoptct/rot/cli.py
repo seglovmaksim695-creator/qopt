@@ -19,7 +19,7 @@ import time
 from .angle import Ang
 from .circuit import Unsupported
 from .fold import fold
-from .opt import name_gates, optimize_prims
+from .opt import cx_cost, name_gates, optimize_prims
 from .qasm import QasmError, dumps, loads, prims_to_circ
 from .stdcheck import check_text
 from .sympath import prove
@@ -48,9 +48,10 @@ def counts(prims):
     return c
 
 
-def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, named=False):
+def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, named=False, prover=None):
     """-> (out_text or None, report dict).  out_text is None when the proof failed.  xform(n, prims) -> prims is the
-    transformation (default: phase folding); named=True writes z/s/sdg/t/tdg for multiples of pi/4."""
+    transformation (default: phase folding); named=True writes z/s/sdg/t/tdg for multiples of pi/4.  prover(n, out,
+    ref, budget) -> dict(verdict=...) replaces qoptct.rot.sympath.prove (R7: the exact Pauli-frame normal form)."""
     t0 = time.time()
     rep = {}
     c = loads(text, terminal_measure='keep')
@@ -81,7 +82,7 @@ def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, name
         n2, prims2 = c2.prims()
         if c2.n != c.n or c2.measures != c.measures:
             raise AssertionError('internal error: written circuit has a different register or measurements')
-        r = prove(n, prims2, prims, budget)
+        r = (prover or prove)(n, prims2, prims, budget)
         wr = dict(wrec)
         if 'render_err' in wr:
             wr['render_err'] = float(wr['render_err'])
@@ -197,6 +198,70 @@ def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True):
     return None, rep
 
 
+def frame_prover(n, out_prims, ref_prims, budget=60.0):
+    """Exact Pauli-frame normal form (qoptct.rot.pauliframe, no angle bound): PROVED only for equal normal forms."""
+    from .pauliframe import prove_frame
+    r = prove_frame(n, out_prims, ref_prims, with_bound=False)
+    return r if r['verdict'] == 'PROVED' else dict(r, verdict='UNKNOWN')
+
+
+def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0):
+    """R7 ladder: Pauli-rotation resynthesis (qoptct.rot.paulisynth, new H / CX skeleton) PROVED by the exact
+    Pauli-frame normal form; it is kept only if (CX, rotations) is lexicographically smaller than for the result of
+    `rot optimize` (which is PROVED by its own ladder) -- otherwise the `rot optimize` result, else nothing.  Report 'stage':
+    pauli | optimize-full | optimize-fold-only | none; 'candidates' gives the CX of each proved candidate."""
+    from .fold import fold as _fold
+    from .opt import cancel as _cancel
+    from .paulisynth import pauli_optimize_rounds
+
+    def light(n, p):
+        return _fold(n, _cancel(_fold(n, p)))
+
+    def xf(n, prims):
+        # starts: the input itself and the `rot optimize` result (its CX pass may already have merged CX blocks);
+        # a third start when the normal form merges rotations (equal Paulis across commuting ones): the whole circuit
+        # re-synthesised from the merged list, so that the merges are not lost between windows
+        from .paulisynth import SynthFailed, best_resynth, network
+
+        def key(p):
+            c = counts(p)
+            return (cx_cost(p), c['arbitrary'] + c['t_like'])
+        starts = [prims, optimize_prims(n, prims)]
+        nin = sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
+        try:
+            if len(network(n, prims)[1]) < nin:
+                starts.append(best_resynth(n, prims, post=light)[0])
+        except SynthFailed:
+            pass
+        best = None
+        for start in starts:
+            cur = pauli_optimize_rounds(n, start, budget=pauli_budget / len(starts), post=light, final=light)
+            cur = optimize_prims(n, cur)
+            if best is None or key(cur) < key(best):
+                best = cur
+        return best
+    o_text, o_rep = optimize_text(text, version_out, budget, exact)
+    cands = {}
+    if o_text is not None:
+        cands['optimize-' + o_rep['stage']] = o_rep['after']['cx_total']
+    try:
+        p_text, p_rep = fold_text(text, version_out, budget, exact, xform=xf, named=True, prover=frame_prover)
+    except Exception as e:                      # any failure of the resynthesis: fall back, never crash
+        p_text, p_rep = None, dict(status='NOT_PROVED', why='pauli resynthesis failed: %r' % e)
+    if p_text is not None:
+        cands['pauli'] = p_rep['after']['cx_total']
+    def rkey(r):
+        return (r['after']['cx_total'], r['after']['arbitrary'] + r['after']['t_like'])
+    if p_text is not None and (o_text is None or rkey(p_rep) < rkey(o_rep)):
+        p_rep['stage'] = 'pauli'
+        p_rep['candidates'] = cands
+        return p_text, p_rep
+    o_rep['stage'] = ('optimize-' + o_rep['stage']) if o_text is not None else 'none'
+    o_rep['candidates'] = cands
+    o_rep['pauli_attempt'] = dict(status=p_rep.get('status'), why=p_rep.get('why'))
+    return o_text, o_rep
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog='qoptct rot', description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -249,6 +314,15 @@ def main(argv):
                    help='after the proved optimizer, re-synthesise 2-qubit blocks (KAK, <= 3 CX) with a rigorous '
                         'certificate; a changed result is PROVED-WITHIN-EPS (see qoptct.rot.blocks)')
     o.add_argument('--eps', default='1e-9', help='with --blocks: largest allowed total distance (default 1e-9)')
+    q = sp.add_parser('pauli', help='R7: Pauli-rotation resynthesis (new H / CX skeleton), proved by the exact '
+                      'Pauli-frame normal form; falls back to rot optimize', description=pauli_text.__doc__)
+    q.add_argument('input', help='OpenQASM 2 or 3 file')
+    q.add_argument('-o', '--output', required=True, help='output file')
+    q.add_argument('--report', help='write a JSON report here')
+    q.add_argument('--qasm', type=int, choices=[2, 3], help='output version (default: the version of the input)')
+    q.add_argument('--budget', type=float, default=60.0, help='seconds for each proof (default 60)')
+    q.add_argument('--pauli-budget', type=float, default=120.0, help='seconds for the resynthesis rounds (default 120)')
+    q.add_argument('--exact-angles', action='store_true', help='see rot fold')
     try:
         a = p.parse_args(argv)
     except SystemExit as e:
@@ -269,6 +343,8 @@ def main(argv):
             out_text, rep = optimize_blocks_text(text, a.qasm, a.budget, a.eps, cx=not a.no_cx)
         elif a.cmd == 'optimize':
             out_text, rep = optimize_text(text, a.qasm, a.budget, a.exact_angles, cx=not a.no_cx)
+        elif a.cmd == 'pauli':
+            out_text, rep = pauli_text(text, a.qasm, a.budget, a.exact_angles, a.pauli_budget)
         else:
             out_text, rep = fold_text(text, a.qasm, a.budget, a.exact_angles)
     except (Unsupported, QasmError) as e:
