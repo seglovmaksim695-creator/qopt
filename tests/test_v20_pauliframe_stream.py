@@ -105,7 +105,7 @@ def test_many_qubits_fast():
     b = rewrite(rng, n, a)
     t = time.time()
     r = PF.prove_frame(n, b, a)
-    assert r['verdict'] == 'PROVED' and r['method'].endswith('1pass'), r
+    assert r['verdict'] == 'PROVED' and r['method'] == 'pauli-frame' and r['variant'] == '1pass', r
     assert time.time() - t < 120
     m = mutate(rng, n, b)
     assert PF.prove_frame(n, m, a)['verdict'] != 'PROVED'

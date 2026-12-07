@@ -467,8 +467,8 @@ def _prove_frame_variant(n, out_prims, ref_prims, with_bound, fast, tiny_tol=Non
         return dict(verdict='UNKNOWN', method='pauli-frame', why='different rotation lists (%d, %d)'
                     % (len(a[1]), len(b[1])), time=t)
     if all(x[1] == y[1] for x, y in zip(a[1], b[1])) and not a[2] and not b[2]:
-        return dict(verdict='PROVED', method='pauli-frame' + ('-1pass' if fast else ''), rotations=len(a[1]), time=t,
-                    global_phase=None)
+        return dict(verdict='PROVED', method='pauli-frame', variant='1pass' if fast else 'original', rotations=len(a[1]),
+                    time=t, global_phase=None)
     if not with_bound:
         return dict(verdict='UNKNOWN', method='pauli-frame', why='same Pauli rotations, different angles', time=t)
     # Same Clifford C and the same Pauli rotations in the same order; only angles differ:
@@ -489,6 +489,6 @@ def _prove_frame_variant(n, out_prims, ref_prims, with_bound, fast, tiny_tol=Non
             bound += ang_abs_upper(d - Ang.pi(k))
         except NotNumeric:          # pragma: no cover (checked above)
             return dict(verdict='UNKNOWN', method='pauli-frame', why='non-numeric angle difference', time=t)
-    return dict(verdict='PROVED_UP_TO_BOUND', method='pauli-frame+angle-bound' + ('-1pass' if fast else ''),
+    return dict(verdict='PROVED_UP_TO_BOUND', method='pauli-frame+angle-bound', variant='1pass' if fast else 'original',
                 rotations=len(a[1]), time=t,
                 extra_bound=bound, global_phase=None)
