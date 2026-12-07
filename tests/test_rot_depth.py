@@ -160,3 +160,20 @@ def test_schedule_text_canary_changed_gate_rejected(monkeypatch):
     monkeypatch.setattr(D, 'schedule', bad)
     txt, info = D.schedule_text(QAOA, False)
     assert txt is None or _same(QAOA, txt) is True
+
+
+def test_schedule_text_keeps_terminal_measurements():
+    import qiskit.qasm2 as q2
+    import qoptct.rot.depth as D
+    src = QAOA.replace('qreg q[6];', 'qreg q[6];\ncreg c[6];') + ''.join('measure q[%d] -> c[%d];\n' % (i, i) for i in range(6))
+    txt, info = D.schedule_text(src, False)
+    if txt is not None:
+        assert txt.count('measure') == 6
+        qa, qb = q2.loads(src, custom_instructions=q2.LEGACY_CUSTOM_INSTRUCTIONS), q2.loads(txt, custom_instructions=q2.LEGACY_CUSTOM_INSTRUCTIONS)
+        assert qb.remove_final_measurements(inplace=False).depth() <= qa.remove_final_measurements(inplace=False).depth()
+        assert _same(src.replace('creg c[6];', '').replace(''.join('measure q[%d] -> c[%d];\n' % (i, i) for i in range(6)), ''),
+                     txt.replace('creg c[6];', '').replace('measure q[0] -> c[0];\n', '').replace('measure q[1] -> c[1];\n', '')
+                     .replace('measure q[2] -> c[2];\n', '').replace('measure q[3] -> c[3];\n', '')
+                     .replace('measure q[4] -> c[4];\n', '').replace('measure q[5] -> c[5];\n', ''))
+    else:
+        assert 'why' not in info or 'tail' not in info['why']

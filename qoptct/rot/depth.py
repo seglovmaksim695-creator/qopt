@@ -248,11 +248,19 @@ def schedule_text(base_text, ver3):
     from qiskit import qasm2, qasm3
     from .blocks import read_text
     qc = read_text(base_text)
-    if qc.num_clbits or any(i.operation.name in _NOSCHED or i.operation.name == 'global_phase' for i in qc.data):
+    data = list(qc.data)
+    tail = len(data)                 # terminal measurements / barriers stay where they are; only the gate prefix is scheduled
+    while tail and data[tail - 1].operation.name in ('measure', 'barrier'):
+        tail -= 1
+    head_ins, tail_ins = data[:tail], data[tail:]
+    if any(i.operation.name in _NOSCHED or i.operation.name == 'global_phase' or getattr(i.operation, 'condition', None)
+           for i in head_ins):
         return None, dict(why='non-unitary instructions')
+    if any(i.clbits for i in head_ins):
+        return None, dict(why='classical bits in the gate part')
     idx = {q: k for k, q in enumerate(qc.qubits)}
     keys = []
-    for ins in qc.data:
+    for ins in head_ins:
         op = ins.operation
         keys.append((op.name, tuple(idx[q] for q in ins.qubits), tuple(repr(p) for p in op.params)))
     d0 = gate_depth(keys)
@@ -272,12 +280,19 @@ def schedule_text(base_text, ver3):
     for k in new_keys:
         i = tmap[k][ptr[k]]
         ptr[k] += 1
-        out.append(qc.data[i])
+        out.append(head_ins[i])
+    for ins in tail_ins:
+        out.append(ins)
     txt = (qasm3 if ver3 else qasm2).dumps(out)
     # the written text must read back to exactly the scheduled gate list (names, wires, parameters)
     qb = read_text(txt)
     idb = {q: k for k, q in enumerate(qb.qubits)}
-    back = [(i.operation.name, tuple(idb[q] for q in i.qubits), tuple(repr(p) for p in i.operation.params)) for i in qb.data]
+    bdata = list(qb.data)
+    if len(bdata) != len(data) or [(i.operation.name, tuple(idb[q] for q in i.qubits), tuple(qb.find_bit(c).index for c in i.clbits))
+                                   for i in bdata[len(new_keys):]] != \
+            [(i.operation.name, tuple(idx[q] for q in i.qubits), tuple(qc.find_bit(c).index for c in i.clbits)) for i in tail_ins]:
+        return None, dict(why='read-back check failed (tail)')
+    back = [(i.operation.name, tuple(idb[q] for q in i.qubits), tuple(repr(p) for p in i.operation.params)) for i in bdata[:len(new_keys)]]
     if len(back) != len(new_keys) or not check_permutation(keys, back, lambda k: k[1], lambda k: wire_types(k[0], len(k[1]))):
         return None, dict(why='read-back check failed')
     return txt, dict(depth_before=d0, depth_after=d1)
