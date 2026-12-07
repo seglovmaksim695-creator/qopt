@@ -189,7 +189,18 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
     from .cli import optimize_text
     from .epsilon import to_fraction
     from .rigorous import fmt_up as fu
-    mid_text, rep = optimize_text(text, version_out, budget, False, cx=cx, objective=objective)
+    mid_text, rep = optimize_text(text, version_out, budget, False, cx=cx, objective=objective, layout=False)
+
+    def stand():
+        # stage A stands: written again with the depth layout (proved directly by the prover; the blocks stage must see the
+        # plain layout, otherwise exchanging commuting gates changes which gates form a block and CX can get worse)
+        if mid_text is None:
+            return mid_text, rep
+        t2, r2 = optimize_text(text, version_out, budget, False, cx=cx, objective=objective, layout=True)
+        if t2 is None or r2['after']['cx_total'] != rep['after']['cx_total']:
+            return mid_text, rep
+        r2['blocks_stage'] = rep['blocks_stage']
+        return t2, r2
     rep['blocks_stage'] = dict(ran=False)
     base_text = mid_text if mid_text is not None else text
     try:
@@ -197,10 +208,10 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
         out, plan, info = blocks_pass(qc, objective=objective)
     except CertError as e:
         rep['blocks_stage'] = dict(ran=False, why=str(e))
-        return mid_text, rep
+        return stand()
     except Exception as e:                       # reader or synthesiser problem: stage A result stands
         rep['blocks_stage'] = dict(ran=False, why='%s: %s' % (type(e).__name__, str(e)[:200]))
-        return mid_text, rep
+        return stand()
     from qiskit import qasm2, qasm3
     ver3 = not base_text.lstrip().startswith('OPENQASM 2')
     total = Fraction(0)
@@ -225,10 +236,10 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
             cur_out, cur_plan, cur_info = blocks_pass(cur_qc, objective=objective)
     except Exception as e:
         rep['blocks_stage'] = dict(ran=True, certified=False, why='%s: %s' % (type(e).__name__, str(e)[:300]), **info)
-        return mid_text, rep
+        return stand()
     rep['blocks_stage'] = dict(ran=True, rounds=rounds, **tot_info)
     if out_text is None:                          # nothing replaced: the stage-A result (and its label) stands
-        return mid_text, rep
+        return stand()
     disc = rep.get('reader_discrepancy')
     if mid_text is not None:
         total += Fraction(disc) if disc is not None else Fraction(0)
@@ -237,7 +248,7 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
     bs.update(certified=True, total_upper=fu(total), eps=eps)
     if total > limit:
         bs.update(certified=False, why='bound %s exceeds eps %s' % (fu(total), eps))
-        return mid_text, rep
+        return stand()
     try:                                          # D1: commutation scheduling of the certified text (independent permutation check)
         from .depth import schedule_text
         st, sinfo = schedule_text(out_text, ver3)

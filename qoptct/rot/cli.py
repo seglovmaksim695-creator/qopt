@@ -190,7 +190,7 @@ def objective_key(objective, cx, depth, cx_in=None):
     return (cx, depth)
 
 
-def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True, objective='cx'):
+def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True, objective='cx', layout=True):
     """Optimizer with a ladder: full result (fold + cancel + CX pass), else fold only; each is PROVED against the input
     or dropped.  -> (out_text or None, report).  Report 'stage': full | fold-only | none.
     objective (D1): cx (default) = the result with the fewest CX (as before; the written layout is the shallowest of
@@ -202,7 +202,7 @@ def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True, obj
     tried = []
     results = []
     for name, xf, named in stages:
-        out_text, rep = fold_text(text, version_out, budget, exact, xform=xf, named=named, depth_mode='free')
+        out_text, rep = fold_text(text, version_out, budget, exact, xform=xf, named=named, depth_mode='free' if layout else None)
         tried.append((name, rep.get('status'), rep.get('why')))
         if out_text is not None:
             rep['stage'] = name
