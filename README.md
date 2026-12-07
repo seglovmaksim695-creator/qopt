@@ -127,7 +127,7 @@ git clone https://github.com/seglovmaksim695-creator/qopt.git && cd qopt
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt                      # exact versions used for the results (incl. torch)
 pip install -e ".[test]"
-pytest -q tests                                      # a few minutes
+pytest -q -m "not slow" tests                        # about 2000 tests; the whole suite incl. slow end-to-end runs takes much longer
 ```
 
 `requirements-lock.txt` pins the full environment used for testing. Caches are written to `$QOPT_CACHE`
