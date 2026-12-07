@@ -90,6 +90,18 @@ def frame_tableau(F):
     return Clifford(tab, validate=True).adjoint()
 
 
+_PM = []
+
+
+def _clifford_pm():
+    """The pass manager `transpile(..., basis_gates=h s sdg x z cx, optimization_level=1)` would build, built once
+    (building it per call cost ~75 % of the run time; the passes and the result are the same)."""
+    if not _PM:
+        from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
+        _PM.append(generate_preset_pass_manager(optimization_level=1, basis_gates=['h', 's', 'sdg', 'x', 'z', 'cx']))
+    return _PM[0]
+
+
 def _clifford_circuit(cl, methods=('greedy', 'ag', 'layers')):
     """Clifford -> circuit with the fewest CX among several Qiskit syntheses (gates h s sdg x y z sx sxdg cx cz swap)."""
     from qiskit import transpile
@@ -98,7 +110,7 @@ def _clifford_circuit(cl, methods=('greedy', 'ag', 'layers')):
     best = None
     for m in methods:
         qc = fn[m](cl)
-        qc = transpile(qc, basis_gates=['h', 's', 'sdg', 'x', 'z', 'cx'], optimization_level=1)
+        qc = _clifford_pm().run(qc)
         c = qc.count_ops().get('cx', 0)
         if best is None or c < best[0]:
             best = (c, qc)
@@ -210,17 +222,33 @@ def _windows(prims, k, first=None):
     return wins
 
 
+_WIN_CACHE = {}
+
+
+def clear_cache():
+    _WIN_CACHE.clear()
+
+
 def windowed(n, prims, k, post=None, first=None):
     """Resynthesise each window of k rotations separately; a window is replaced only if its resynthesis (after post)
     has strictly fewer CX.  -> (prims, number of replaced windows)."""
     from .opt import cx_cost
     out, rep = [], 0
     for w in _windows(prims, k, first):
-        try:
-            cand, _ = best_resynth(n, w, post=post)
-        except SynthFailed:
-            cand = None
-        if cand is not None and cx_cost(cand) < cx_cost(w):
+        cw = cx_cost(w)
+        if cw == 0:                      # nothing can have strictly fewer CX
+            out += w
+            continue
+        key = (n, tuple(w), id(post))
+        if key in _WIN_CACHE:            # same window, same clean-up: same (deterministic) answer
+            cand = _WIN_CACHE[key]
+        else:
+            try:
+                cand, _ = best_resynth(n, w, post=post)
+            except SynthFailed:
+                cand = None
+            _WIN_CACHE[key] = cand
+        if cand is not None and cx_cost(cand) < cw:
             out += cand
             rep += 1
         else:

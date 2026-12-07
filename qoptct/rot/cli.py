@@ -221,7 +221,8 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
         # starts: the input itself and the `rot optimize` result (its CX pass may already have merged CX blocks);
         # a third start when the normal form merges rotations (equal Paulis across commuting ones): the whole circuit
         # re-synthesised from the merged list, so that the merges are not lost between windows
-        from .paulisynth import SynthFailed, best_resynth, network
+        from .paulisynth import SynthFailed, best_resynth, clear_cache, network
+        clear_cache()                       # window cache is keyed by id(light): never carry it across calls
 
         def key(p):
             c = counts(p)
