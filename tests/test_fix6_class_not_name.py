@@ -58,8 +58,9 @@ def test_expand_custom_reads_definition():
     out = expand_custom(qc)
     assert [std_name(i.operation) for i in out.data] == ['h']
     assert dist(qc, out) < 1e-12
-    c = from_qiskit_circ(qc)               # read as H, not as T
-    assert [g[0] for g in c.gates] == ['h']
+    from qoptct.rot.circuit import Unsupported
+    with pytest.raises(Unsupported):       # never read as the library T; a wall
+        from_qiskit_circ(qc)
 
 
 def test_qoptrotpass_user_t_not_proved():

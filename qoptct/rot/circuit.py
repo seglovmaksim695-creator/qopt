@@ -159,9 +159,8 @@ def inverse(prims):
 
 def from_qiskit(qc, snap=True, rec=None):
     """QuantumCircuit -> (n, prims).  Measurements, resets, classical control: Unsupported."""
-    from .qasm import _special_kind, expand_custom, std_name
+    from .qasm import _special_kind, std_name
     prims = []
-    qc = expand_custom(qc)           # a user gate is read through its definition; the NAME proves nothing
     for ins in qc.data:
         op = ins.operation
         kind = _special_kind(op)

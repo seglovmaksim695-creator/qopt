@@ -1159,12 +1159,12 @@ def expand_custom(qc):
 
 def from_qiskit_circ(qc, snap=True, terminal_measure='error'):
     """QuantumCircuit (Parameters allowed) -> Circ.  Final measurements as in `loads`; barrier is ignored and counted.
-    Gates are recognised by their CLASS (std_name); a user gate is read through its definition (expand_custom)."""
+    Gates are recognised by their CLASS (std_name); any other gate (a user gate that merely has a library name too)
+    is Unsupported (a wall).  expand_custom(qc) is available for callers that want the definitions instead."""
     from .angle import from_qiskit_param
     rec = {}
     gates, meas = [], []
     last = {}
-    qc = expand_custom(qc)
     for ins in qc.data:
         op = ins.operation
         name = _special_kind(op) or std_name(op) or ('?' + op.name)
