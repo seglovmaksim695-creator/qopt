@@ -48,6 +48,21 @@ def counts(prims):
     return c
 
 
+_STD_IN = {}
+
+
+def _check_input(text, c):
+    """check_text(text, c) for the INPUT text, computed once per text (the same pure check is asked again by every stage
+    of a ladder: Qiskit's OpenQASM 3 parser needs seconds at 30 qubits).  The output texts are never cached."""
+    import copy
+    key = (text, 'in')
+    if key not in _STD_IN:
+        if len(_STD_IN) >= 2:
+            _STD_IN.clear()
+        _STD_IN[key] = check_text(text, c)
+    return copy.deepcopy(_STD_IN[key])
+
+
 def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, named=False, prover=None):
     """-> (out_text or None, report dict).  out_text is None when the proof failed.  xform(n, prims) -> prims is the
     transformation (default: phase folding); named=True writes z/s/sdg/t/tdg for multiples of pi/4.  prover(n, out,
@@ -59,7 +74,7 @@ def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, name
     ver = version_out or ver_in
     rep.update(version_in=ver_in, version_out=ver, qubits=c.n, gates_in=len(c.gates), reading=dict(c.rec),
                final_measurements=len(c.measures), parameters=sorted(c.params))
-    std_in = check_text(text, c)
+    std_in = _check_input(text, c)
     rep['standard_reader'] = dict(input=std_in)
     n, prims = c.prims()
     out = (xform or fold)(n, prims)
@@ -205,7 +220,10 @@ def frame_prover(n, out_prims, ref_prims, budget=60.0):
     return r if r['verdict'] == 'PROVED' else dict(r, verdict='UNKNOWN')
 
 
-def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0):
+FAST = dict(work=4000, ks=(None,), rounds=8, opt_start=False)   # --fast: budget counted in resyntheses
+
+
+def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0, fast=None):
     """R7 ladder: Pauli-rotation resynthesis (qoptct.rot.paulisynth, new H / CX skeleton) PROVED by the exact
     Pauli-frame normal form; it is kept only if (CX, rotations) is lexicographically smaller than for the result of
     `rot optimize` (which is PROVED by its own ladder) -- otherwise the `rot optimize` result, else nothing.  Report 'stage':
@@ -221,28 +239,47 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
         # starts: the input itself and the `rot optimize` result (its CX pass may already have merged CX blocks);
         # a third start when the normal form merges rotations (equal Paulis across commuting ones): the whole circuit
         # re-synthesised from the merged list, so that the merges are not lost between windows
-        from .paulisynth import SynthFailed, best_resynth, clear_cache, network
+        from .paulisynth import SynthFailed, best_resynth, clear_cache, network, set_work_limit
         clear_cache()                       # window cache is keyed by id(light): never carry it across calls
+        fa = dict(FAST, **fast) if isinstance(fast, dict) else (FAST if fast else None)
+        set_work_limit(fa['work'] if fa else None)
+        kw = dict(ks=fa['ks']) if fa else {}
 
         def key(p):
             c = counts(p)
             return (cx_cost(p), c['arbitrary'] + c['t_like'])
-        starts = [prims, optimize_prims(n, prims)]
+        starts = [prims] if (fa and not fa['opt_start']) else [prims, optimize_prims(n, prims)]
         nin = sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
         try:
             if len(network(n, prims)[1]) < nin:
                 starts.append(best_resynth(n, prims, post=light)[0])
         except SynthFailed:
             pass
-        best = None
+        best = optimize_prims(n, prims) if fa else None       # fast: `rot optimize` result as a candidate
         for start in starts:
-            cur = pauli_optimize_rounds(n, start, budget=pauli_budget / len(starts), post=light, final=light)
+            cur = pauli_optimize_rounds(n, start, rounds=fa['rounds'] if fa else 3, budget=pauli_budget / len(starts),
+                                        post=light, final=light, **kw)
             cur = optimize_prims(n, cur)
             if best is None or key(cur) < key(best):
                 best = cur
         return best
-    o_text, o_rep = optimize_text(text, version_out, budget, exact)
     cands = {}
+    if fast:
+        # fast: the Pauli result already contains the `rot optimize` clean-up as one of its candidates (see xf), so the
+        # separate `rot optimize` run (with its own proof and reading checks) is made only when Pauli is not proved
+        try:
+            p_text, p_rep = fold_text(text, version_out, budget, exact, xform=xf, named=True, prover=frame_prover)
+        except Exception as e:
+            p_text, p_rep = None, dict(status='NOT_PROVED', why='pauli resynthesis failed: %r' % e)
+        if p_text is not None:
+            p_rep['stage'] = 'pauli'
+            p_rep['candidates'] = {'pauli': p_rep['after']['cx_total']}
+            return p_text, p_rep
+    o_text, o_rep = optimize_text(text, version_out, budget, exact)
+    if fast:
+        o_rep['stage'] = ('optimize-' + o_rep['stage']) if o_text is not None else 'none'
+        o_rep['pauli_attempt'] = dict(status=p_rep.get('status'), why=p_rep.get('why'))
+        return o_text, o_rep
     if o_text is not None:
         cands['optimize-' + o_rep['stage']] = o_rep['after']['cx_total']
     try:
@@ -322,6 +359,9 @@ def main(argv):
     q.add_argument('--report', help='write a JSON report here')
     q.add_argument('--qasm', type=int, choices=[2, 3], help='output version (default: the version of the input)')
     q.add_argument('--budget', type=float, default=60.0, help='seconds for each proof (default 60)')
+    q.add_argument('--fast', type=int, nargs='?', const=FAST['work'], default=0, metavar='WORK',
+                   help='fast mode: one start, fewer window sizes, 2 rounds, and a budget of WORK resyntheses (default %d); '
+                   'counted in work, not seconds, so the result does not depend on machine load' % FAST['work'])
     q.add_argument('--pauli-budget', type=float, default=120.0, help='seconds for the resynthesis rounds (default 120)')
     q.add_argument('--exact-angles', action='store_true', help='see rot fold')
     try:
@@ -345,7 +385,8 @@ def main(argv):
         elif a.cmd == 'optimize':
             out_text, rep = optimize_text(text, a.qasm, a.budget, a.exact_angles, cx=not a.no_cx)
         elif a.cmd == 'pauli':
-            out_text, rep = pauli_text(text, a.qasm, a.budget, a.exact_angles, a.pauli_budget)
+            out_text, rep = pauli_text(text, a.qasm, a.budget, a.exact_angles, a.pauli_budget,
+                                       fast=(dict(work=a.fast) if a.fast else None))
         else:
             out_text, rep = fold_text(text, a.qasm, a.budget, a.exact_angles)
     except (Unsupported, QasmError) as e:
