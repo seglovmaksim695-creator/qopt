@@ -82,7 +82,7 @@ def _stage(rep, name, verdict, t, why=None):
     rep['stages'].append(dict(stage=name, verdict=verdict, time=round(t, 3), why=why))
 
 
-def _prove_ordered(rep, n, twin, ref, budget):
+def _prove_ordered(rep, n, twin, ref, budget, eps=None):
     """aligned -> pauli-frame -> miter.  -> proof dict with verdict PROVED / PROVED_UP_TO_BOUND / UNKNOWN."""
     from ..rot.pauliframe import prove_frame
     from ..rot.sympath import prove, prove_aligned
@@ -93,7 +93,7 @@ def _prove_ordered(rep, n, twin, ref, budget):
     if r['verdict'] == 'PROVED':
         return r
     t = time.time()
-    f = prove_frame(n, twin, ref, with_bound=True)
+    f = prove_frame(n, twin, ref, with_bound=True, tiny_max=None if eps is None else float(eps))
     _stage(rep, 'pauli-frame', f['verdict'], time.time() - t, None if f['verdict'].startswith('PROVED') else f.get('why'))
     if f['verdict'] in ('PROVED', 'PROVED_UP_TO_BOUND'):
         return f
@@ -190,7 +190,7 @@ def _prove_pair(rep, ref_text, out_text, eps, budget, ulps):
         b_out, terms = bound_pairs(strip_gph(p_real), strip_gph(p_twin))
     except TwinMismatch as e:
         return 'NOT_PROVED', 'no bound: %s' % e
-    r = _prove_ordered(rep, n, p_twin, p_ref_s, budget)
+    r = _prove_ordered(rep, n, p_twin, p_ref_s, budget, eps)
     verdict, total = add_proof_bound(r, b_ref + b_out + d_read)
     rep['proof'] = {k: v for k, v in r.items() if k not in ('tried',)}
     rep['bound'] = dict(total=str(total), total_upper=fmt_up(total), reference_reading=fmt_up(b_ref),

@@ -20,7 +20,8 @@ from fractions import Fraction
 from .angle import Ang
 
 __all__ = ['normal_form', 'prove_frame']
-TINY_LADDER = (1e-15, 1e-14, 1e-13, 1e-12)       # V20: |angle - m pi/4| snapped in the bound mode (cost counted exactly)
+TINY_LADDER = (1e-15, 1e-14, 1e-13, 1e-12, 1e-11, 1e-10, 1e-9, 1e-8, 1e-7, 1e-6)   # V20: |angle - m pi/4| snapped in
+# the bound mode (cost counted exactly); steps above 1e-12 only when the caller allows (tiny_max = its eps)
 
 
 def pmul(a, b):
@@ -420,7 +421,8 @@ def normal_form(n, prims, snap_tol=None, fast=False, tiny_tol=None):
     return F.key(), [(r[0], r[1]) for r in _lex(rots)], err
 
 
-def prove_frame(n, out_prims, ref_prims, max_rotations=3000, with_bound=False, max_rotations_fast=60000):
+def prove_frame(n, out_prims, ref_prims, max_rotations=3000, with_bound=False, max_rotations_fast=60000,
+                tiny_max=None):
     """OUT == e^{i phi} REF for every value of every symbol?  -> dict(verdict=PROVED|UNKNOWN, method, why).
     with_bound=True: when the normal forms have the same Clifford and the same Pauli rotations in the same order but
     some angles differ (numerically), verdict PROVED_UP_TO_BOUND with a rigorous extra_bound (Fraction) on
@@ -435,7 +437,7 @@ def prove_frame(n, out_prims, ref_prims, max_rotations=3000, with_bound=False, m
         if r['verdict'] in ('PROVED', 'PROVED_UP_TO_BOUND'):
             return r
         if with_bound:      # V20: compilers drop rotations by tiny angles (pi/2^60): retry with them snapped
-            for tiny in TINY_LADDER:
+            for tiny in (t for t in TINY_LADDER if t <= max(1e-12, tiny_max or 0)):
                 rt = _prove_frame_variant(n, out_prims, ref_prims, with_bound, True, tiny, snap=tiny)
                 if rt['verdict'] in ('PROVED', 'PROVED_UP_TO_BOUND'):
                     rt['tiny_tol'] = tiny
