@@ -124,7 +124,7 @@ def _gates_to_prims(qc, exact=None):
     return out
 
 
-def resynth(n, prims, optimize_count=True, order='time', split=True):
+def resynth(n, prims, optimize_count=True, order='time', split=True, free_order=False):
     """-> prims of D V (see module doc).  order: 'time' (rotations as the normal form lists them) or 'lex' (the
     canonical linear extension); both are orders of the same commutation trace.  Raises SynthFailed."""
     from qiskit import QuantumCircuit
@@ -135,6 +135,10 @@ def resynth(n, prims, optimize_count=True, order='time', split=True):
     if order == 'lex':
         rots = _lex(rots)
     m = len(rots)
+    if free_order:                                  # D1: Rustiq may reorder, valid only when all rotations commute
+        from .pauliframe import commute
+        if m > 400 or any(not commute(rots[i][0], rots[j][0]) for i in range(m) for j in range(i)):
+            raise SynthFailed('rotations do not all commute')
     delta = 0.5 / (m + 1)
     net = []
     for i, (P, th) in enumerate(rots):
@@ -143,7 +147,7 @@ def resynth(n, prims, optimize_count=True, order='time', split=True):
             raise SynthFailed('identity Pauli in the normal form')
         net.append((lab, qs, (i + 1) * delta))
     if net:
-        V = synth_pauli_network_rustiq(n, net, optimize_count=optimize_count, preserve_order=True,
+        V = synth_pauli_network_rustiq(n, net, optimize_count=optimize_count, preserve_order=not free_order,
                                        upto_clifford=True)
     else:
         V = QuantumCircuit(n)
@@ -169,25 +173,28 @@ def resynth(n, prims, optimize_count=True, order='time', split=True):
     return out
 
 
-def best_resynth(n, prims, post=None):
-    """Try the variants; -> (prims with the fewest CX, list of (variant, CX or error)).  post(n, prims) -> prims is an
-    optional clean-up (e.g. qoptct.rot.opt.optimize_prims).  Raises SynthFailed when no variant worked."""
+def best_resynth(n, prims, post=None, key=None):
+    """Try the variants; -> (prims with the smallest key (default: fewest CX), list of (variant, CX or error)).  post(n, prims)
+    -> prims is an optional clean-up (e.g. qoptct.rot.opt.optimize_prims).  key(n, prims) -> sortable (D1: objective).
+    Raises SynthFailed when no variant worked."""
     from .opt import cx_cost
+    kf = key or (lambda n_, p: cx_cost(p))
     best, log = None, []
-    for oc in (True, False):
-        for split in (True, False):
-            order = 'time'
-            try:
-                cand = resynth(n, prims, optimize_count=oc, order=order, split=split)
-                if post is not None:
-                    cand = post(n, cand)
-            except SynthFailed as e:
-                log.append(((oc, split), 'failed: %s' % e))
-                continue
-            c = cx_cost(cand)
-            log.append(((oc, split), c))
-            if best is None or c < cx_cost(best):
-                best = cand
+    for fo in ((False, True) if key else (False,)):
+        for oc in (True, False):
+            for split in (True, False):
+                order = 'time'
+                try:
+                    cand = resynth(n, prims, optimize_count=oc, order=order, split=split, free_order=fo)
+                    if post is not None:
+                        cand = post(n, cand)
+                except SynthFailed as e:
+                    log.append(((oc, split, fo), 'failed: %s' % e))
+                    continue
+                c = kf(n, cand)
+                log.append(((oc, split, fo), c))
+                if best is None or c < kf(n, best):
+                    best = cand
     if best is None:
         raise SynthFailed('no variant: %s' % log)
     return best, log
@@ -210,17 +217,18 @@ def _windows(prims, k, first=None):
     return wins
 
 
-def windowed(n, prims, k, post=None, first=None):
+def windowed(n, prims, k, post=None, first=None, key=None):
     """Resynthesise each window of k rotations separately; a window is replaced only if its resynthesis (after post)
     has strictly fewer CX.  -> (prims, number of replaced windows)."""
     from .opt import cx_cost
+    kf = key or (lambda n_, p: cx_cost(p))
     out, rep = [], 0
     for w in _windows(prims, k, first):
         try:
-            cand, _ = best_resynth(n, w, post=post)
+            cand, _ = best_resynth(n, w, post=post, key=key)
         except SynthFailed:
             cand = None
-        if cand is not None and cx_cost(cand) < cx_cost(w):
+        if cand is not None and kf(n, cand) < kf(n, w):
             out += cand
             rep += 1
         else:
@@ -228,11 +236,12 @@ def windowed(n, prims, k, post=None, first=None):
     return out, rep
 
 
-def pauli_optimize(n, prims, ks=(1, 2, 3, 4, 6, 8, 12, 16, 24, 32, None), post=None, final=None, log=None):
+def pauli_optimize(n, prims, ks=(1, 2, 3, 4, 6, 8, 12, 16, 24, 32, None), post=None, final=None, log=None, key=None):
     """Best (fewest CX after `final`) of: final(prims) and windowed resynthesis with each window size k (None: whole
     circuit); `post` is the clean-up inside a window.  log (list) receives (k, CX, replaced windows)."""
     from .opt import cx_cost
     post_w, post = post, final
+    kf = key or (lambda n_, p: cx_cost(p))
     best = post(n, prims) if post else list(prims)
     if log is not None:
         log.append(('none', cx_cost(best), 0))
@@ -242,12 +251,12 @@ def pauli_optimize(n, prims, ks=(1, 2, 3, 4, 6, 8, 12, 16, 24, 32, None), post=N
         if k is not None and k >= nrot:
             continue
         for first in ((None, kk // 2) if kk >= 2 else (None,)):
-            cand, rep = windowed(n, prims, kk, post_w, first)
+            cand, rep = windowed(n, prims, kk, post_w, first, key)
             if post:
                 cand = post(n, cand)
             if log is not None:
                 log.append((k if first is None else '%s/%s' % (k, first), cx_cost(cand), rep))
-            if cx_cost(cand) < cx_cost(best):
+            if kf(n, cand) < kf(n, best):
                 best = cand
     return best
 
@@ -257,12 +266,13 @@ def pauli_optimize_rounds(n, prims, rounds=3, budget=120.0, **kw):
     import time
     from .opt import cx_cost
     t0 = time.time()
+    kf = kw.get('key') or (lambda n_, p: cx_cost(p))
     cur = pauli_optimize(n, prims, **kw)
     for _ in range(rounds - 1):
         if time.time() - t0 > budget:
             break
         nxt = pauli_optimize(n, cur, **kw)
-        if cx_cost(nxt) >= cx_cost(cur):
+        if kf(n, nxt) >= kf(n, cur):
             break
         cur = nxt
     return cur

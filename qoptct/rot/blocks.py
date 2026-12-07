@@ -137,7 +137,7 @@ def _mk(name, prm):
     return t[name](*prm)
 
 
-def blocks_pass(qc, tol_block=TOL_BLOCK):
+def blocks_pass(qc, tol_block=TOL_BLOCK, objective='cx'):
     """-> (new QuantumCircuit or None, plan, info).  plan = [(members, new_len)] for `certify`."""
     gl = gate_list(qc)
     ops = [ins.operation for ins in qc.data]
@@ -150,6 +150,13 @@ def blocks_pass(qc, tol_block=TOL_BLOCK):
         if r is None:
             continue
         new, cx_new, cx_old = r
+        if objective != 'cx':                    # D1: depth-aware acceptance (CX is strictly smaller already)
+            from .depth import gate_depth
+            d_old = gate_depth([(gl[i][0], gl[i][1]) for i in mem])
+            d_new = gate_depth(new)
+            if (objective == 'depth' and d_new > d_old) or (objective == 'balanced' and d_new - d_old > cx_old - cx_new):
+                info['rejected_depth'] = info.get('rejected_depth', 0) + 1
+                continue
         try:
             bnd = block_bound([(gl[i][0], gl[i][1], gl[i][3]) for i in mem], new, qs)
         except CertError:
@@ -175,19 +182,19 @@ def blocks_pass(qc, tol_block=TOL_BLOCK):
     return out, plan, info
 
 
-def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=True, seed_fallback=True):
+def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=True, seed_fallback=True, objective='cx'):
     """Stage A (proved rot optimize) then stage B (blocks, certified).  -> (out_text or None, report).
     out_text None: stage A failed to prove AND stage B changed nothing (caller writes the input)."""
     from fractions import Fraction
     from .cli import optimize_text
     from .epsilon import to_fraction
     from .rigorous import fmt_up as fu
-    mid_text, rep = optimize_text(text, version_out, budget, False, cx=cx)
+    mid_text, rep = optimize_text(text, version_out, budget, False, cx=cx, objective=objective)
     rep['blocks_stage'] = dict(ran=False)
     base_text = mid_text if mid_text is not None else text
     try:
         qc = read_text(base_text)
-        out, plan, info = blocks_pass(qc)
+        out, plan, info = blocks_pass(qc, objective=objective)
     except CertError as e:
         rep['blocks_stage'] = dict(ran=False, why=str(e))
         return mid_text, rep
@@ -215,7 +222,7 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
             if rounds >= ROUNDS:
                 break
             cur_qc = qn
-            cur_out, cur_plan, cur_info = blocks_pass(cur_qc)
+            cur_out, cur_plan, cur_info = blocks_pass(cur_qc, objective=objective)
     except Exception as e:
         rep['blocks_stage'] = dict(ran=True, certified=False, why='%s: %s' % (type(e).__name__, str(e)[:300]), **info)
         return mid_text, rep
@@ -231,6 +238,14 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
     if total > limit:
         bs.update(certified=False, why='bound %s exceeds eps %s' % (fu(total), eps))
         return mid_text, rep
+    try:                                          # D1: commutation scheduling of the certified text (independent permutation check)
+        from .depth import schedule_text
+        st, sinfo = schedule_text(out_text, ver3)
+        bs['schedule'] = sinfo
+        if st is not None:
+            out_text = st
+    except Exception as e:
+        bs['schedule'] = dict(why='%s: %s' % (type(e).__name__, str(e)[:200]))
     rep.update(status='PROVED-WITHIN-EPS', verification='proved-within-eps', bound_upper=fu(total),
                stage=str(rep.get('stage')) + '+blocks', up_to_global_phase=True)
     return out_text, rep

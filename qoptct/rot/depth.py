@@ -1,0 +1,283 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Depth tools (D1): commutation-aware gate scheduling and an independent permutation check.
+
+Nothing here is trusted by the proofs: a scheduled circuit is written as text and PROVED against the input by the same
+prover as before (`qoptct rot optimize` / `pauli`); for the `--blocks` result (certificate of R6) `check_permutation`
+verifies independently that the scheduled gate list is the certified list with only commuting gates exchanged.
+
+Wire types.  Every gate is a sum of tensor products whose factor on each wire is I or ONE Pauli letter:
+    p / u1 / rz / z / s / sdg / t / tdg / cz         -> 'Z' on their wires
+    x / rx / sx / sxdg                                -> 'X'
+    y / ry                                            -> 'Y'
+    cx                                                -> 'Z' on the control, 'X' on the target
+Two gates whose letters agree on EVERY shared wire commute (all products of their terms commute).  Everything else
+(h, swap, unknown, anything with a condition) has the unique type None: it commutes with nothing that shares a wire.
+"""
+
+__all__ = ['wire_types', 'gate_depth', 'schedule', 'check_permutation', 'ladder_tree']
+
+_Z = {'p', 'u1', 'rz', 'z', 's', 'sdg', 't', 'tdg'}
+_X = {'x', 'rx', 'sx', 'sxdg'}
+_Y = {'y', 'ry'}
+_COST = {'swap': 3}
+
+
+def wire_types(name, nw):
+    """-> tuple of wire letters (len nw) or None (no commutation)."""
+    if nw == 1:
+        if name in _Z:
+            return ('Z',)
+        if name in _X:
+            return ('X',)
+        if name in _Y:
+            return ('Y',)
+        return None
+    if nw == 2:
+        if name == 'cx':
+            return ('Z', 'X')
+        if name == 'cz':
+            return ('Z', 'Z')
+    return None
+
+
+def gate_depth(gates):
+    """Depth of a list of (name, wires, ...) as Qiskit counts it after decomposition (swap = 3 layers)."""
+    t = {}
+    d = 0
+    for g in gates:
+        ws = g[1]
+        k = max((t.get(w, 0) for w in ws), default=0) + _COST.get(g[0], 1)
+        for w in ws:
+            t[w] = k
+        if k > d:
+            d = k
+    return d
+
+
+def ladder_tree(qs):
+    """CX list (control, target) of a parity tree over qs ending on the last surviving wire, and that wire.
+    Same number of CX as the star ladder (k - 1), depth ceil(log2 k)."""
+    w = list(qs)
+    ops = []
+    while len(w) > 1:
+        nxt = []
+        for i in range(0, len(w) - 1, 2):
+            ops.append((w[i], w[i + 1]))
+            nxt.append(w[i + 1])
+        if len(w) % 2:
+            nxt.append(w[-1])
+        w = nxt
+    return ops, w[0]
+
+
+def schedule(gates, gate_wires=lambda g: g[1], gate_type=None):
+    """Commutation-aware list scheduling.  -> new list (a permutation of `gates`), layer by layer.
+    A gate is ready when on each of its wires every earlier unscheduled gate has the same wire letter (so they commute).
+    A layer takes ready gates with disjoint wires, longest remaining chain first (chain = through the next run of
+    non-commuting gates on each wire), ties by original position.  Deterministic."""
+    m = len(gates)
+    if m < 3:
+        return list(gates)
+    ws_of = [tuple(gate_wires(g)) for g in gates]
+    let = []                                  # per gate: {wire: letter}; unique letter for gates without a type
+    for i, g in enumerate(gates):
+        ty = gate_type(g) if gate_type else wire_types(g[0], len(ws_of[i]))
+        if ty is None:
+            let.append({w: ('U', i) for w in ws_of[i]})
+        else:
+            let.append(dict(zip(ws_of[i], ty)))
+    per = {}
+    for i in range(m):
+        for w in ws_of[i]:
+            per.setdefault(w, []).append(i)
+    runs_of = {}                              # (gate, wire) -> run (list of gate indices) following this gate's run
+    for w, lst in per.items():
+        runs, cur, curl = [], [], None
+        for i in lst:
+            l = let[i][w]
+            if cur and l == curl:
+                cur.append(i)
+            else:
+                if cur:
+                    runs.append(cur)
+                cur, curl = [i], l
+        if cur:
+            runs.append(cur)
+        for a, b in zip(runs, runs[1:]):
+            for i in a:
+                runs_of[(i, w)] = b
+    prio = [1] * m
+    runmax = {}
+    for i in range(m - 1, -1, -1):
+        best = 0
+        for w in ws_of[i]:
+            r = runs_of.get((i, w))
+            if r is not None:
+                key = id(r)
+                if key not in runmax:
+                    runmax[key] = max(prio[j] for j in r)
+                if runmax[key] > best:
+                    best = runmax[key]
+        prio[i] = best + _COST.get(gates[i][0], 1)
+    pos = {w: 0 for w in per}
+    done = [False] * m
+
+    def front(w):
+        lst = per[w]
+        p = pos[w]
+        while p < len(lst) and done[lst[p]]:
+            p += 1
+        pos[w] = p
+        if p >= len(lst):
+            return ()
+        l0 = let[lst[p]][w]
+        grp = [lst[p]]
+        k = p + 1
+        while k < len(lst):
+            j = lst[k]
+            if not done[j]:
+                if let[j][w] != l0:
+                    break
+                grp.append(j)
+            k += 1
+        return grp
+    out = []
+    left = m
+    while left:
+        fr = {w: set(front(w)) for w in per if pos[w] < len(per[w])}
+        cand = set()
+        for s in fr.values():
+            cand |= s
+        ready = [i for i in cand if all(i in fr[w] for w in ws_of[i])]
+        ready.sort(key=lambda i: (-prio[i], i))
+        used = set()
+        for i in ready:
+            if used.isdisjoint(ws_of[i]):
+                used.update(ws_of[i])
+                done[i] = True
+                out.append(gates[i])
+                left -= 1
+    return out
+
+
+def check_permutation(old, new, wires, kinds):
+    """INDEPENDENT check.  old, new: lists of hashable gate keys; wires(key) -> tuple; kinds(key) -> tuple of letters or
+    None (see `wire_types`).  True iff `new` is `old` with only gates exchanged that commute (equal letters on every
+    shared wire).  Identical keys are matched in order of appearance (they commute with each other when they have
+    letters, and are never exchanged when they do not)."""
+    if len(old) != len(new):
+        return False
+    seen = {}
+    where = {}
+    for i, k in enumerate(old):
+        where.setdefault(k, []).append(i)
+    ptr = {k: 0 for k in where}
+    perm = []                               # perm[j] = index in old of new[j]
+    for k in new:
+        lst = where.get(k)
+        if lst is None or ptr[k] >= len(lst):
+            return False
+        perm.append(lst[ptr[k]])
+        ptr[k] += 1
+    rank = {}                               # per wire: old index list -> run id by letter
+    runid = {}
+    cnt = {}
+    for i, k in enumerate(old):
+        ws = wires(k)
+        ty = kinds(k)
+        for a, w in enumerate(ws):
+            l = None if ty is None else ty[a]
+            last = cnt.get(w)
+            if l is not None and last is not None and last[0] == l:
+                rid = last[1]
+            else:
+                rid = (last[1] + 1) if last is not None else 0
+            cnt[w] = (l, rid)
+            runid[(i, w)] = rid
+    top = {}
+    for j in range(len(new)):
+        i = perm[j]
+        for w in wires(old[i]):
+            r = runid[(i, w)]
+            if r < top.get(w, -1):
+                return False
+            top[w] = r
+    return True
+
+
+def writer_variants(n, prims, pg, c, named, depth_mode):
+    """[(tag, gate list)] best first, the default writer (star ladders, input order) always last.  depth_mode None: only
+    the default.  'free': tree ladders and / or commutation scheduling when they give a strictly smaller depth (CX is the
+    same in every variant: only ladder shape and gate order change)."""
+    from .opt import name_gates
+    from .qasm import prims_to_circ
+
+    def gates(ladder):
+        oc = prims_to_circ(n, prims, pg, c.params, None, c.measures, c.ncl, ladder=ladder)
+        return name_gates(oc.gates) if named else oc.gates
+    base = gates('star')
+    if depth_mode is None:
+        return [('default', base)]
+    cands = [('default', base)]
+    tree = gates('tree')
+    if tree != base:
+        cands.append(('tree', tree))
+    for tag, g in list(cands):
+        cands.append((tag + '+sched', schedule(g)))
+    d = {t: gate_depth(g) for t, g in cands}
+    best = sorted(cands, key=lambda tg: (d[tg[0]], tg[0] != 'default'))
+    out = [tg for tg in best if tg[0] != 'default' and d[tg[0]] < d['default']][:2]
+    return out + [cands[0]]
+
+
+def prims_depth(n, prims, sched=False):
+    """Depth of the text `prims` would be written as (tree ladders; named phase gates); sched: after commutation scheduling."""
+    from .opt import name_gates
+    from .qasm import prims_to_circ
+    g = name_gates(prims_to_circ(n, prims, 'p', None, None, None, 0, ladder='tree').gates)
+    return gate_depth(schedule(g) if sched else g)
+
+
+_NOSCHED = ('measure', 'reset', 'barrier', 'delay', 'if_else', 'while_loop', 'for_loop', 'switch_case')
+
+
+def schedule_text(base_text, ver3):
+    """Certified text -> (scheduled text or None, info).  The scheduled text is the same gate list with only commuting
+    gates exchanged (`check_permutation` below, independent of `schedule`), written by Qiskit; None when the circuit has
+    measurements / classical control / barriers, when no depth is gained, or when the check fails."""
+    from qiskit import qasm2, qasm3
+    from .blocks import read_text
+    qc = read_text(base_text)
+    if qc.num_clbits or any(i.operation.name in _NOSCHED or i.operation.name == 'global_phase' for i in qc.data):
+        return None, dict(why='non-unitary instructions')
+    idx = {q: k for k, q in enumerate(qc.qubits)}
+    keys = []
+    for ins in qc.data:
+        op = ins.operation
+        keys.append((op.name, tuple(idx[q] for q in ins.qubits), tuple(repr(p) for p in op.params)))
+    d0 = gate_depth(keys)
+    order = list(range(len(keys)))
+    tmap = {}
+    for i, k in enumerate(keys):
+        tmap.setdefault(k, []).append(i)
+    new_keys = schedule(keys)
+    d1 = gate_depth(new_keys)
+    if d1 >= d0:
+        return None, dict(depth_before=d0, depth_after=d1)
+    ok = check_permutation(keys, new_keys, lambda k: k[1], lambda k: wire_types(k[0], len(k[1])))
+    if not ok:
+        return None, dict(why='permutation check failed')
+    ptr = {k: 0 for k in tmap}
+    out = qc.copy_empty_like()
+    for k in new_keys:
+        i = tmap[k][ptr[k]]
+        ptr[k] += 1
+        out.append(qc.data[i])
+    txt = (qasm3 if ver3 else qasm2).dumps(out)
+    # the written text must read back to exactly the scheduled gate list (names, wires, parameters)
+    qb = read_text(txt)
+    idb = {q: k for k, q in enumerate(qb.qubits)}
+    back = [(i.operation.name, tuple(idb[q] for q in i.qubits), tuple(repr(p) for p in i.operation.params)) for i in qb.data]
+    if len(back) != len(new_keys) or not check_permutation(keys, back, lambda k: k[1], lambda k: wire_types(k[0], len(k[1]))):
+        return None, dict(why='read-back check failed')
+    return txt, dict(depth_before=d0, depth_after=d1)

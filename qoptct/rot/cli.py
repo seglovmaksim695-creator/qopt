@@ -48,7 +48,7 @@ def counts(prims):
     return c
 
 
-def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, named=False, prover=None):
+def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, named=False, prover=None, depth_mode=None):
     """-> (out_text or None, report dict).  out_text is None when the proof failed.  xform(n, prims) -> prims is the
     transformation (default: phase folding); named=True writes z/s/sdg/t/tdg for multiples of pi/4.  prover(n, out,
     ref, budget) -> dict(verdict=...) replaces qoptct.rot.sympath.prove (R7: the exact Pauli-frame normal form)."""
@@ -72,10 +72,11 @@ def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, name
                    + str(std_in['why']))
         rep['time'] = round(time.time() - t0, 3)
         return None, rep
-    for ex in ((exact,) if exact else (False, True)):
+    from .depth import writer_variants
+    for ex, (wtag, wgates) in [(e, v) for e in ((exact,) if exact else (False, True))
+                               for v in writer_variants(n, out, pg, c, named, depth_mode)]:
         oc = prims_to_circ(n, out, pg, c.params, None, c.measures, c.ncl)
-        if named:
-            oc.gates = name_gates(oc.gates)
+        oc.gates = wgates
         wrec = {}
         out_text = dumps(oc, ver, exact=ex, wrec=wrec, allow_free_params=True)
         c2 = loads(out_text, snap=False, terminal_measure='keep')
@@ -86,7 +87,7 @@ def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, name
         wr = dict(wrec)
         if 'render_err' in wr:
             wr['render_err'] = float(wr['render_err'])
-        last = dict(exact_angles=ex, writer=wr, proof={k: v for k, v in r.items() if k != 'tried'},
+        last = dict(exact_angles=ex, writer=dict(wr, layout=wtag), proof={k: v for k, v in r.items() if k != 'tried'},
                     tried=r.get('tried'))
         if r['verdict'] == 'PROVED':
             std_out = check_text(out_text, c2)
@@ -107,6 +108,8 @@ def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, name
             rep['up_to_global_phase'] = not exact_phase
             rep.update(status='PROVED', verification='proved-exact', **last)
             rep['gates_out'] = len(oc.gates)
+            from .depth import gate_depth
+            rep['depth_written'] = gate_depth(wgates)
             rep['time'] = round(time.time() - t0, 3)
             return out_text, rep
     rep.update(status='NOT_PROVED', verification='input-returned', **last)
@@ -177,22 +180,50 @@ def _main_synth(a):
         print('NOT PROVED: %s; the input was written to %s unchanged' % (rep.get('why'), a.output))
     return code
 
-def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True):
+def objective_key(objective, cx, depth, cx_in=None):
+    """Sort key of a proved candidate (smaller is better); None = not allowed.  cx: CX first (depth only breaks ties);
+    depth: depth first, CX never above the input's; balanced: CX + depth."""
+    if objective == 'depth':
+        return None if (cx_in is not None and cx > cx_in) else (depth, cx)
+    if objective == 'balanced':
+        return (cx + depth, cx)
+    return (cx, depth)
+
+
+def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True, objective='cx'):
     """Optimizer with a ladder: full result (fold + cancel + CX pass), else fold only; each is PROVED against the input
-    or dropped.  -> (out_text or None, report).  Report 'stage': full | fold-only | none."""
+    or dropped.  -> (out_text or None, report).  Report 'stage': full | fold-only | none.
+    objective (D1): cx (default) = the result with the fewest CX (as before; the written layout is the shallowest of
+    several exactly equivalent layouts); depth / balanced: both stages are proved and the one with the smaller depth
+    (depth: CX never above the input's; balanced: CX + depth) is returned."""
     def full(n, prims):
         return optimize_prims(n, prims, cx=cx)
-    stages = [('full', full, True), ('fold-only', fold, True)] if cx else [('full', full, True), ('fold-only', fold, True)]
+    stages = [('full', full, True), ('fold-only', fold, True)]
     tried = []
+    results = []
     for name, xf, named in stages:
-        out_text, rep = fold_text(text, version_out, budget, exact, xform=xf, named=named)
+        out_text, rep = fold_text(text, version_out, budget, exact, xform=xf, named=named, depth_mode='free')
         tried.append((name, rep.get('status'), rep.get('why')))
         if out_text is not None:
             rep['stage'] = name
             rep['stages_tried'] = tried
-            return out_text, rep
+            if objective == 'cx':
+                return out_text, rep
+            results.append((out_text, rep))
+            continue
         if rep.get('status') == 'NOT_PROVED' and 'standard reader' in str(rep.get('why', '')) and 'INPUT' in str(rep.get('why', '')):
             break
+    if results:
+        cx_in = results[0][1]['before']['cx_total']
+        scored = [(objective_key(objective, r['after']['cx_total'], r['depth_written'], cx_in), i) for i, (_, r) in enumerate(results)]
+        ok = [s for s in scored if s[0] is not None]
+        i = min(ok)[1] if ok else 0
+        for _, r in results:
+            r['stages_tried'] = tried
+        if not ok:        # nothing allowed by the objective: the CX-best (first) result
+            i = 0
+        results[i][1]['objective'] = objective
+        return results[i]
     rep['stage'] = 'none'
     rep['stages_tried'] = tried
     return None, rep
@@ -205,7 +236,7 @@ def frame_prover(n, out_prims, ref_prims, budget=60.0):
     return r if r['verdict'] == 'PROVED' else dict(r, verdict='UNKNOWN')
 
 
-def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0):
+def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0, objective='cx'):
     """R7 ladder: Pauli-rotation resynthesis (qoptct.rot.paulisynth, new H / CX skeleton) PROVED by the exact
     Pauli-frame normal form; it is kept only if (CX, rotations) is lexicographically smaller than for the result of
     `rot optimize` (which is PROVED by its own ladder) -- otherwise the `rot optimize` result, else nothing.  Report 'stage':
@@ -213,6 +244,12 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
     from .fold import fold as _fold
     from .opt import cancel as _cancel
     from .paulisynth import pauli_optimize_rounds
+    from .depth import prims_depth
+    INF = (float('inf'), float('inf'))
+    cx_in = [None]
+
+    def kf(n, p):                 # D1: candidate key (CX, depth) / (depth, CX) / (CX + depth, CX); never None
+        return objective_key(objective, cx_cost(p), prims_depth(n, p), cx_in[0]) or INF
 
     def light(n, p):
         return _fold(n, _cancel(_fold(n, p)))
@@ -223,9 +260,11 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
         # re-synthesised from the merged list, so that the merges are not lost between windows
         from .paulisynth import SynthFailed, best_resynth, network
 
+        cx_in[0] = cx_cost(prims)
+
         def key(p):
             c = counts(p)
-            return (cx_cost(p), c['arbitrary'] + c['t_like'])
+            return kf(n, p) + (c['arbitrary'] + c['t_like'],)
         starts = [prims, optimize_prims(n, prims)]
         nin = sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
         try:
@@ -235,23 +274,24 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
             pass
         best = None
         for start in starts:
-            cur = pauli_optimize_rounds(n, start, budget=pauli_budget / len(starts), post=light, final=light)
+            cur = pauli_optimize_rounds(n, start, budget=pauli_budget / len(starts), post=light, final=light, key=kf)
             cur = optimize_prims(n, cur)
             if best is None or key(cur) < key(best):
                 best = cur
         return best
-    o_text, o_rep = optimize_text(text, version_out, budget, exact)
+    o_text, o_rep = optimize_text(text, version_out, budget, exact, objective=objective)
     cands = {}
     if o_text is not None:
         cands['optimize-' + o_rep['stage']] = o_rep['after']['cx_total']
     try:
-        p_text, p_rep = fold_text(text, version_out, budget, exact, xform=xf, named=True, prover=frame_prover)
+        p_text, p_rep = fold_text(text, version_out, budget, exact, xform=xf, named=True, prover=frame_prover, depth_mode='free')
     except Exception as e:                      # any failure of the resynthesis: fall back, never crash
         p_text, p_rep = None, dict(status='NOT_PROVED', why='pauli resynthesis failed: %r' % e)
     if p_text is not None:
         cands['pauli'] = p_rep['after']['cx_total']
     def rkey(r):
-        return (r['after']['cx_total'], r['after']['arbitrary'] + r['after']['t_like'])
+        k = objective_key(objective, r['after']['cx_total'], r.get('depth_written', 0), r['before']['cx_total']) or INF
+        return k + (r['after']['arbitrary'] + r['after']['t_like'],)
     if p_text is not None and (o_text is None or rkey(p_rep) < rkey(o_rep)):
         p_rep['stage'] = 'pauli'
         p_rep['candidates'] = cands
@@ -313,6 +353,9 @@ def main(argv):
     o.add_argument('--blocks', action='store_true',
                    help='after the proved optimizer, re-synthesise 2-qubit blocks (KAK, <= 3 CX) with a rigorous '
                         'certificate; a changed result is PROVED-WITHIN-EPS (see qoptct.rot.blocks)')
+    o.add_argument('--objective', choices=['cx', 'depth', 'balanced'], default='cx',
+                   help='cx (default): fewest CX, depth only where it costs no CX; depth: smallest depth, CX never above the '
+                        'input; balanced: a change is accepted when the CX saved >= the depth added')
     o.add_argument('--eps', default='1e-9', help='with --blocks: largest allowed total distance (default 1e-9)')
     q = sp.add_parser('pauli', help='R7: Pauli-rotation resynthesis (new H / CX skeleton), proved by the exact '
                       'Pauli-frame normal form; falls back to rot optimize', description=pauli_text.__doc__)
@@ -322,6 +365,9 @@ def main(argv):
     q.add_argument('--qasm', type=int, choices=[2, 3], help='output version (default: the version of the input)')
     q.add_argument('--budget', type=float, default=60.0, help='seconds for each proof (default 60)')
     q.add_argument('--pauli-budget', type=float, default=120.0, help='seconds for the resynthesis rounds (default 120)')
+    q.add_argument('--objective', choices=['cx', 'depth', 'balanced'], default='cx',
+                   help='cx (default): fewest CX, depth only where it costs no CX; depth: smallest depth, CX never above the '
+                        'input; balanced: a change is accepted when the CX saved >= the depth added')
     q.add_argument('--exact-angles', action='store_true', help='see rot fold')
     try:
         a = p.parse_args(argv)
@@ -340,11 +386,11 @@ def main(argv):
     try:
         if a.cmd == 'optimize' and a.blocks:
             from .blocks import optimize_blocks_text
-            out_text, rep = optimize_blocks_text(text, a.qasm, a.budget, a.eps, cx=not a.no_cx)
+            out_text, rep = optimize_blocks_text(text, a.qasm, a.budget, a.eps, cx=not a.no_cx, objective=a.objective)
         elif a.cmd == 'optimize':
-            out_text, rep = optimize_text(text, a.qasm, a.budget, a.exact_angles, cx=not a.no_cx)
+            out_text, rep = optimize_text(text, a.qasm, a.budget, a.exact_angles, cx=not a.no_cx, objective=a.objective)
         elif a.cmd == 'pauli':
-            out_text, rep = pauli_text(text, a.qasm, a.budget, a.exact_angles, a.pauli_budget)
+            out_text, rep = pauli_text(text, a.qasm, a.budget, a.exact_angles, a.pauli_budget, objective=a.objective)
         else:
             out_text, rep = fold_text(text, a.qasm, a.budget, a.exact_angles)
     except (Unsupported, QasmError) as e:

@@ -1055,9 +1055,10 @@ def dumps(circ, version=3, exact=False, wrec=None, allow_free_params=False):
     return '\n'.join(L) + '\n'
 
 
-def prims_to_circ(n, prims, phase_gate='p', params=None, rec=None, measures=None, ncl=0):
+def prims_to_circ(n, prims, phase_gate='p', params=None, rec=None, measures=None, ncl=0, ladder='star'):
     """Primitive list (h x cx swap ph gph) -> Circ.  A phase on several wires is written as CX ladder, phase gate on
-    the last wire, reversed ladder (the same as circuit.to_qiskit)."""
+    the last wire, reversed ladder (the same as circuit.to_qiskit).  ladder='tree' (D1): the parities are collected in
+    a balanced tree instead (same number of CX, depth ceil(log2 k) instead of k - 1); the proof reads the written text."""
     gates, gph = [], Ang()
     for p in prims:
         t = p[0]
@@ -1069,6 +1070,15 @@ def prims_to_circ(n, prims, phase_gate='p', params=None, rec=None, measures=None
             gph = gph + p[1]
         elif t == 'ph':
             qs, a = p[1], p[2]
+            if ladder == 'tree' and len(qs) > 2:
+                from .depth import ladder_tree
+                ops, tq = ladder_tree(qs)
+                for c, t in ops:
+                    gates.append(('cx', (c, t), ()))
+                gates.append((phase_gate, (tq,), (a,)))
+                for c, t in reversed(ops):
+                    gates.append(('cx', (c, t), ()))
+                continue
             tq = qs[-1]
             for c in qs[:-1]:
                 gates.append(('cx', (c, tq), ()))
