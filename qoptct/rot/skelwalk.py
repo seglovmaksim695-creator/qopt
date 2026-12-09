@@ -245,6 +245,31 @@ def _gate1(name, prm):
 
 
 # --------------------------------------------------------------------------------------------------------- walk
+_XDIAG1 = {'x', 'sx', 'sxdg', 'rx'}
+
+
+def _basis(g, w):
+    """'Z' / 'X' if the gate g = (name, wires, params) of the walk set is diagonal in that basis on wire w, else None"""
+    name, ws, _ = g
+    if len(ws) == 1:
+        return 'Z' if name in _DIAG1 else ('X' if name in _XDIAG1 else None)
+    if name == 'cz':
+        return 'Z'
+    if name == 'cx':
+        return 'Z' if w == ws[0] else 'X'
+    return None
+
+
+def _commute(g, h):
+    """sufficient condition for g h = h g: on every shared wire both are diagonal in the same basis"""
+    sh = set(g[1]) & set(h[1])
+    for w in sh:
+        bg = _basis(g, w)
+        if bg is None or bg != _basis(h, w):
+            return False
+    return True
+
+
 class _Side:
     """Gates of one circuit with per-wire queues.  ph[logical] = physical wire, lg[physical] = logical wire: the OUT side
     may be relabelled during the walk (a block that is a SWAP up to local gates, see Walk); the IN side never is."""
@@ -308,6 +333,41 @@ class _Side:
                 out[(min(ws), max(ws))] = i
         return out
 
+    def bring(self, a, b, look=64):
+        """V22: exact rewrite of the NOT yet consumed gates.  The first 2-qubit gate i on logical {a, b} is moved to the
+        front of both its wires when it commutes with every gate before it on those wires (on each shared wire both
+        gates are diagonal in the same basis, Z or X: then they commute).  i is then at the front of all its wires, so
+        the new per-wire orders are acyclic and the unitary of the rest is unchanged.  -> undo token or None."""
+        pa, pb = self.ph[a], self.ph[b]
+        la, lb = self.wl[pa], self.wl[pb]
+        ka, kb = self.pos[pa], self.pos[pb]
+        ia = None
+        for t in range(ka, min(len(la), ka + look)):
+            ws = self.g[la[t]][1]
+            if len(ws) == 2 and {self.lg[x] for x in ws} == {a, b}:
+                ia = t
+                break
+        if ia is None or ia == ka and lb[kb:kb + 1] == [la[ia]]:
+            return None
+        i = la[ia]
+        try:
+            ib = lb.index(i, kb, min(len(lb), kb + look))
+        except ValueError:
+            return None
+        for lst, k0, k1 in ((la, ka, ia), (lb, kb, ib)):
+            for t in range(k0, k1):
+                if not _commute(self.g[lst[t]], self.g[i]):
+                    return None
+        tok = (pa, list(la), pb, list(lb))
+        la.insert(ka, la.pop(ia))
+        lb.insert(kb, lb.pop(ib))
+        return tok
+
+    def undo(self, tok):
+        pa, la, pb, lb = tok
+        self.wl[pa] = la
+        self.wl[pb] = lb
+
     def swap_logical(self, a, b):
         """D' = S_ab D: the OUT gates that acted on logical a now act on logical b and vice versa"""
         pa, pb = self.ph[a], self.ph[b]
@@ -333,6 +393,50 @@ def _fit(Xf):
     tr = np.vdot(Y, Xf)
     c = tr / abs(tr) if abs(tr) > 1e-12 else 1.0
     return Ae, Be, float(np.linalg.norm(Xf - c * Y))
+
+
+def _su2_near_id(x1, x2, x3, S=1 << 120):
+    """exact rational SU(2) [[x0 + i x1, -(x2 - i x3)], [x2 + i x3, x0 - i x1]] with (x1, x2, x3) ~ the given small floats
+    (stereographic parametrisation, resolution 2^-120) -> ball"""
+    v = [Fraction(int(round(t / 2 * S)), S) for t in (x1, x2, x3)]
+    s = sum(t * t for t in v)
+    den = 1 + s
+    x0 = (1 - s) / den
+    y1, y2, y3 = (2 * t / den for t in v)
+    ent = [[(x0, y1), (-y2, y3)], [(y2, y3), (x0, -y1)]]
+    return [[[(_fx(re), _fx(im)) for re, im in row] for row in ent], 8]
+
+
+def _refine(X, Ae, Be):
+    """X ~ c (A (x) B) to float precision -> A'', B'' (exact unitary balls) with X ~ c' (A'' (x) B'') to ~1e-30 when
+    X really is a tensor product: Y = X (A (x) B)^dagger = c (I + Z), Z small, is computed in integers; the linear part
+    of Z gives the corrections a = I + e_a, b = I + e_b (partial traces).  Only a choice: the caller bounds the result."""
+    import numpy as np
+    Y = _mm(X, _dag(_kron(Ae, Be)))[0]
+    tr = sum(complex(Y[i][i][0], Y[i][i][1]) for i in range(4))
+    if abs(tr) == 0:
+        return Ae, Be
+    Q = 1 << 110
+    cr, ci = int(round(tr.real / abs(tr) * Q)), int(round(tr.imag / abs(tr) * Q))
+    sc = float(1 << (P + 110))
+    Z = np.zeros((4, 4), dtype=complex)
+    for i in range(4):
+        for j in range(4):
+            yr, yi = Y[i][j]
+            zr = cr * yr + ci * yi - ((1 << (P + 110)) * (cr * cr + ci * ci) // (Q * Q) if i == j else 0)
+            zi = cr * yi - ci * yr
+            Z[i, j] = complex(zr / sc, zi / sc)
+    if not np.all(np.isfinite(Z)) or np.abs(Z).max() > 1e-6:
+        return Ae, Be
+    Zt = Z.reshape(2, 2, 2, 2)
+    ma = np.einsum('ikjk->ij', Zt) / 2                     # Tr_2 / 2
+    mb = np.einsum('kikj->ij', Zt) / 2                     # Tr_1 / 2
+    out = []
+    for m in (ma, mb):
+        e = (m - m.conj().T) / 2                           # anti-Hermitian part
+        e = e - np.trace(e) / 2 * np.eye(2)                # traceless: su(2)
+        out.append(_su2_near_id(e[0, 0].imag, e[1, 0].real, e[1, 0].imag))
+    return _mm(out[0], Ae), _mm(out[1], Be)
 
 
 class Walk:
@@ -386,6 +490,11 @@ class Walk:
 
     def _commit(self, c):
         a, b = c['a'], c['b']
+        # V22: a second, high-precision correction of the float fit (only a better CHOICE of A', B')
+        try:
+            c['Ae'], c['Be'] = _refine(c['X'], c['Ae'], c['Be'])
+        except Exception:  # noqa: BLE001 -- keep the float fit
+            pass
         # X (or X.SWAP) ~ A (x) B: the rigorous cost of the step
         d = bc.distance_bound(c['X'], _kron(c['Ae'], c['Be']))
         self.err += d
@@ -411,6 +520,7 @@ class Walk:
         for w in range(self.n):
             self._flush(w)
         tight = 1e-11
+        brings, max_brings = 0, 4 * (len(self.A.g) + len(self.B.g)) + 16
         while True:
             if time.time() > deadline:
                 raise WalkFail('time budget exhausted (bound so far %.3g)' % float(self.err))
@@ -432,6 +542,25 @@ class Walk:
                 for p in rb:
                     cands.append(self._candidate(p[0], p[1], False, True))
                 chosen = min(cands, key=lambda c: c['ef'])
+                if chosen['ef'] > 1e-6 and brings < max_brings:
+                    # V22: a costly step.  Try to make a pair ready on both sides by an exact commutation (bring);
+                    # keep it only if the new matched step is cheaper, else undo.  Walks without a step above 1e-6
+                    # are unchanged.
+                    for side, pairs in ((self.A, [p for p in rb if p not in ra]), (self.B, [p for p in ra if p not in rb])):
+                        for p in pairs:
+                            tok = side.bring(p[0], p[1])
+                            if tok is None:
+                                continue
+                            brings += 1
+                            c2 = self._candidate(p[0], p[1], True, True)
+                            if c2['ef'] < chosen['ef']:
+                                chosen = c2
+                                self.steps['brings'] = self.steps.get('brings', 0) + 1
+                                break
+                            side.undo(tok)
+                        else:
+                            continue
+                        break
                 if limit is not None and chosen['ef'] > 2 * float(limit - self.err) + 1e-300:
                     raise WalkFail('no step fits: the best block step (%s on %s) costs ~%.3g, more than what is left '
                                    'of eps' % ('matched' if chosen['ia'] and chosen['ib'] else 'local',
