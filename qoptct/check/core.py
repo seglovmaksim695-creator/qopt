@@ -11,6 +11,8 @@ Statuses (the only four):
   UNKNOWN            anything else.  This is the default answer; every failed stage is listed.
 Order of the stages: standard-reader gate -> aligned path sums -> Pauli-frame normal form -> miter -> epsilon status
 (the bound is always computed with the twin; the stages differ only in how the twin is proved equal to IN) ->
+skeleton walk (V21, qoptct.rot.skelwalk; only when everything before failed: re-synthesised 2-qubit blocks and 1-qubit
+chains, rigorous 4x4 block bounds; PROVED-WITHIN-EPS only, or REFUTED by a rigorous lower bound > max(1e-6, eps)) ->
 numerical refutation.
 Qubit permutation: never guessed.  `perm` = [p0, p1, ...] says "qubit i of IN is on wire p[i] of OUT" (a compiler
 that routed or elided swaps); the swaps that undo it are appended to the TEXT of OUT before anything is read, so the

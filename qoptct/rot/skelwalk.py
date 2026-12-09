@@ -463,7 +463,10 @@ def walk(n, gl_in, gl_out, limit=None, budget=60.0):
         pin_inv[y] = x
     if any(w.B.ph[x] != pout[pin_inv[x]] for x in range(n)):
         raise WalkFail('the two circuits end with different wire permutations')
-    lossy = [(k, p, ef, sorted({oin[i] for i in ia}), sorted({oout[i] for i in ib})) for k, p, ef, ia, ib in w.lossy]
+    # lossy steps: the ORIGINAL multi-qubit gates whose expansion has a multi-qubit gate in the step (a 1-qubit piece of
+    # the expansion of a neighbouring gate may sit in the same run; that neighbour is not part of the step)
+    lossy = [(k, p, ef, sorted({oin[i] for i in ia if len(gin[i][1]) >= 2}),
+              sorted({oout[i] for i in ib if len(gout[i][1]) >= 2})) for k, p, ef, ia, ib in w.lossy]
     return dict(bound=err, steps=w.steps, lossy=lossy, gates_in=len(gin), gates_out=len(gout))
 
 
@@ -656,7 +659,18 @@ def refute_lower(n, gl_in, gl_out, lossy, budget=60.0, inputs=None):
             drop |= {i for i in ia if len(gl_in[i][1]) >= 2}
     if not drop:
         return None
-    gl_p = [g for i, g in enumerate(gl_in) if i not in drop]
+    gl_p = []
+    for i, g in enumerate(gl_in):
+        if i not in drop:
+            gl_p.append(g)
+            continue
+        # IN' keeps the 1-qubit (local) part of a dropped controlled phase: cp(l) ~ p(l/2) (x) p(l/2), crz(t) ~ rz(t/2)
+        # on the target (what a 0-cx approximation keeps).  Any choice of IN' is sound: both bounds below are rigorous.
+        name, ws, cl, prm, cond = g
+        if name in ('cp', 'cu1'):
+            gl_p += [('p', (ws[0],), (), (prm[0] / 2,), ''), ('p', (ws[1],), (), (prm[0] / 2,), '')]
+        elif name == 'crz':
+            gl_p.append(('rz', (ws[1],), (), (prm[0] / 2,), ''))
     t0 = time.time()
     try:
         up = walk(n, gl_p, gl_out, None, budget)['bound']
