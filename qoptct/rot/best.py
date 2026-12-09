@@ -123,8 +123,33 @@ def _certified_step(text, step):
         return None, Fraction(0), info
     txt = (qasm3 if ver3 else qasm2).dumps(out)
     qn = read_text(txt)
-    cert = certify(gate_list(qc), gate_list(qn), plan, qc.num_qubits, qn.num_qubits)
+    a, b = gate_list(qc), gate_list(qn)
+    plan = plan + _rounding_blocks(a, b, plan)
+    cert = certify(a, b, plan, qc.num_qubits, qn.num_qubits)
     return txt, cert['total'], info
+
+
+def _rounding_blocks(a, b, plan):
+    """Qiskit's writer may print an UNCHANGED gate with a different double (it snaps `33*pi/32 - 1.570796326794897` to
+    `17*pi/32`: 1 ulp apart).  Such a gate (same name, wires, bits; other parameters) is added to the plan as a block of
+    its own, so the certificate bounds the difference rigorously instead of refusing the whole step.  Nothing is trusted:
+    `certify` checks the structure and computes the bound."""
+    from .blockcert import GATES_2Q
+    is_mem = {}
+    for k, (mem, nl) in enumerate(plan):
+        for i in mem:
+            is_mem[i] = k
+    extra, j = [], 0
+    for i, g in enumerate(a):
+        k = is_mem.get(i)
+        if k is None:
+            if j < len(b) and b[j] != g and b[j][:3] == g[:3] and b[j][4] == g[4] and not g[2] and not g[4] \
+                    and (g[0] in GATES_1Q or g[0] in GATES_2Q):
+                extra.append(([i], 1))
+            j += 1
+        elif i == plan[k][0][-1]:
+            j += plan[k][1]
+    return extra
 
 
 def _blocks_step(objective):

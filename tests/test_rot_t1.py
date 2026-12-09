@@ -166,3 +166,31 @@ def test_pick_balanced_rule():
     assert _pick([a, b])[2] == 'b'
     c = (10, 21, 'c')        # one more layer for two CX: CX first
     assert _pick([c, b])[2] == 'c'
+
+
+ROUNDING = '''OPENQASM 3.0;
+include "stdgates.inc";
+qubit[3] q;
+rx(33*pi/32 - 1.570796326794897) q[2];
+h q[0];
+cx q[0], q[1];
+cx q[1], q[0];
+cx q[0], q[1];
+cx q[1], q[0];
+rx(33*pi/32 - 1.570796326794897) q[2];
+'''
+
+
+def test_writer_rounding_of_unchanged_gates_is_certified():
+    # Qiskit's writer prints the unchanged rx as 17*pi/32 (1 ulp away); the step must still be certified, with a tiny bound
+    from fractions import Fraction
+    from qoptct.rot.best import _blocks_step, _certified_step, _rounding_blocks
+    txt, bound, info = _certified_step(ROUNDING, _blocks_step('cx'))
+    assert txt is not None and info['replaced'] >= 1
+    assert Fraction(0) <= bound < Fraction(1, 10 ** 12)
+    assert dist(ROUNDING, txt) < 1e-12
+    # the absorber only takes gates with the same name and wires
+    a = [('rx', (2,), (), (1.0,), ''), ('h', (0,), (), (), '')]
+    assert _rounding_blocks(a, [('rx', (2,), (), (1.0000000000000002,), ''), ('h', (0,), (), (), '')], []) == [([0], 1)]
+    assert _rounding_blocks(a, [('ry', (2,), (), (1.0,), ''), ('h', (0,), (), (), '')], []) == []
+    assert _rounding_blocks(a, [('rx', (1,), (), (1.0,), ''), ('h', (0,), (), (), '')], []) == []
