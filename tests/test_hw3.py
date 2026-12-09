@@ -181,3 +181,24 @@ def test_ancilla_permutation_and_full_unitary_proof_with_routing_ancilla():
     _, B, src, k = F.build_pair(qc, comp, init, fin)
     sig = F.ancilla_permutation(B, src, [order.index(p) for p in fin], k)
     assert sig == {1: 1}
+
+
+def test_compile_hw_default_gives_rigorous_label_and_require_proof_works():
+    from qiskit import qasm2
+    hh = Device("heavyhex:3")
+    qc = _logical()
+    r = compile_hw(qc, hh, strategies=["qiskit", "hw"], require_proof=True)
+    assert r.verified is True and F.is_proof(r.verification)
+    r2 = compile_hw(qc, hh, strategies=["qiskit", "hw"], rigorous=False)
+    assert r2.verification == "checked-qcec"
+
+
+def test_cli_require_proof_and_no_rot_proof(tmp_path, capsys):
+    from qiskit import qasm2
+    from qoptct.hw.cli import main_hw
+    src = tmp_path / "in.qasm"
+    src.write_text(qasm2.dumps(_logical()))
+    base = [str(src), "--backend", "heavyhex:3", "-o", str(tmp_path / "o.qasm"), "--strategies", "qiskit,hw", "--require-proof"]
+    assert main_hw(base) == 0 and "proved-within-eps" in capsys.readouterr().out
+    (tmp_path / "o.qasm").unlink()
+    assert main_hw(base + ["--no-rot-proof"]) == 3 and not (tmp_path / "o.qasm").exists()

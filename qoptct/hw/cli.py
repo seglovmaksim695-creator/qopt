@@ -73,6 +73,8 @@ def main_hw(argv=None):
                    "balanced: two-qubit gates + two-qubit depth")
     p.add_argument("--best", action="store_true", help="also use `rot optimize --best` (branch t1) on the logical circuit as an "
                    "alternative (ignored when this build has no qoptct.rot.best)")
+    p.add_argument("--no-rot-proof", action="store_true", help="do not try the rigorous rot proof (label proved-within-eps) before QCEC / "
+                   "numerical checks")
     p.add_argument("--no-rebuild", action="store_true", help="skip the rebuild of routed / native circuits by the qoptct text "
                    "optimizer (candidates named ...+blk)")
     p.add_argument("--strategies", default="qiskit,qopt+qiskit,hw,qopt+hw", help="comma-separated subset")
@@ -110,7 +112,7 @@ def main_hw(argv=None):
                        strategies=a.strategies.split(","), verify=not a.no_verify, qopt=not a.no_qopt,
                        qopt_seconds=a.qopt_seconds if a.qopt_seconds is not None else (60.0 if a.deep else None),
                        max_verify_qubits=a.max_verify_qubits, mode="deep" if a.deep else "fast",
-                       require_proof=a.require_proof, require_qcec=a.require_qcec, formal_qubits=a.formal_qubits, allow_unverified=a.allow_unverified, rebuild=not a.no_rebuild, use_best=a.best,
+                       require_proof=a.require_proof, require_qcec=a.require_qcec, formal_qubits=a.formal_qubits, allow_unverified=a.allow_unverified, rebuild=not a.no_rebuild, rigorous=not a.no_rot_proof, use_best=a.best,
                        log=lambda s: print(s, file=sys.stderr))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)

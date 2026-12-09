@@ -493,7 +493,7 @@ class HwUnverified(ValueError):
 def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fid", strategies=None, verify=True,
                max_verify_qubits=24, qopt=True, qopt_seconds=None, alternatives=(), log=None, mode="fast",
                require_proof=False, formal_qubits=12, allow_unverified=False, verify_all=False, require_qcec=False,
-               rebuild=True, use_best=False):
+               rebuild=True, use_best=False, rigorous=True):
     """Compile the unitary circuit ``qc`` for ``backend`` (name, backend object or :class:`Device`).
 
     mode: ``"fast"`` (default) -- a reproducible work budget (Qiskit O3 for 3 seeds, router search of about
@@ -501,6 +501,7 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
     about 10 s per circuit on an idle machine; the same input gives the same circuit unless an emergency wall-clock cap
     fires, see ``HwResult.reproducible``); ``"deep"`` -- the old wall-clock budgets (``seconds`` 20 per variant,
     ``qopt_seconds`` 60, seeds (0,)).  Explicit ``seconds`` / ``trials`` / ``qopt_seconds`` / ``seeds`` always win.
+    rigorous (HW3, default on): try the rigorous rot proof (label ``proved-within-eps``, up to 16 used qubits) before QCEC / numbers.
     use_best (HW3, needs ``qoptct.rot.best`` of branch t1): add T1's ``--best`` result of the logical circuit as an alternative.
     rebuild (HW3): also try qoptct's proved text optimizer on the routed circuit and on the native circuit (candidates named
     ``...+blk``; each is verified end to end like all others).
@@ -627,7 +628,8 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
                 c.verified, c.verification = False, "refuted"
             else:
                 c.verified, c.verification = verify_formal(qc, c.circuit, c.init_map, c.final_map,
-                                                           max_qubits=formal_qubits, max_numeric_qubits=max_verify_qubits)
+                                                           max_qubits=formal_qubits, max_numeric_qubits=max_verify_qubits,
+                                                           rigorous=rigorous)
             if c.verified is False:
                 refuted.append(c.name)
                 say(f"candidate {c.name} REFUTED / invalid for the device: dropped")
