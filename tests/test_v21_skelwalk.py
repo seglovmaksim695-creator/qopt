@@ -201,6 +201,40 @@ def test_lower_bound_below_true_distance():
             assert float(product_lower_bound(n, gl(a), gl(b), (1,) * n)) < 1e-9
 
 
+def test_lower_bound_entangled_prefix_x_basis_inputs():
+    """GHZ-like prefix (cx chain) + QFT; the cx targets get |+> / |-> inputs so the state stays a product state"""
+    n = 6
+    rnd = random.Random(4)
+    for trial in range(6):
+        a = QuantumCircuit(n)
+        a.h(0)
+        for q in range(n - 1):
+            a.cx(q, q + 1)
+        for j in range(n - 1, -1, -1):
+            a.h(j)
+            for k in range(j - 1, -1, -1):
+                a.cp(math.pi / 2 ** (j - k) * rnd.choice([1, 1.37]), j, k)
+        b = QuantumCircuit(n)
+        cps = [i for i, ins in enumerate(a.data) if ins.operation.name == 'cp']
+        dd = set(rnd.sample(cps, trial % 4))
+        for i, ins in enumerate(a.data):
+            if i in dd:
+                b.p(ins.operation.params[0] / 2, ins.qubits[0])
+                b.p(ins.operation.params[0] / 2, ins.qubits[1])
+            else:
+                b.append(ins.operation, ins.qubits)
+        d = dist(a, b)
+        got = 0
+        for bits in ((0,) + ('+',) * (n - 1), (1,) + ('-',) * (n - 1), ('+',) * n, ('-', '+') * (n // 2)):
+            lb = product_lower_bound(n, gl(a), gl(b), bits)
+            if lb is not None:
+                got += 1
+                assert float(lb) <= d + TOL, (trial, bits, float(lb), d)
+        # without dropped phases the X-basis inputs keep a product state (the kickback branch of CX is used); with them
+        # the tracker may refuse (phases on |+> make it non-basis after H), which is allowed: no bound, never a wrong one
+        assert got >= 1 or trial % 4 != 0
+
+
 def test_user_gate_with_standard_name_is_refused():
     t = ('OPENQASM 2.0;\ninclude "qelib1.inc";\ngate cx a, b { cz a, b; }\nqreg q[2];\nh q[0];\ncx q[0],q[1];\n')
     u = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\nh q[0];\ncx q[0],q[1];\n'

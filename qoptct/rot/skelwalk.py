@@ -509,8 +509,12 @@ class _PS:
     """product state: per qubit ('b', bit) or ('v', [(re, im), (re, im)], r) with ||v_true - v|| <= r (units 2^-P)."""
 
     def __init__(self, bits):
-        self.q = [('b', b) for b in bits]
+        """bits: per qubit 0, 1 (Z basis) or '+', '-' (X basis: H applied to |0>, |1>)"""
+        self.q = [('b', 1 if b in (1, '1', '-') else 0) for b in bits]
         self.delta = Fraction(0)
+        for w, b in enumerate(bits):
+            if b in ('+', '-'):
+                self.apply1(w, 'h', ())
 
     def apply1(self, w, name, prm):
         st = self.q[w]
@@ -581,12 +585,40 @@ class _PS:
             return False
         if name == 'cx':
             bit = self.need_basis(a)
-            if bit is None:
+            if bit is not None:
+                if bit:
+                    self.apply1(b, 'x', ())
+                return True
+            # target in an X eigenstate |+> / |->: CX leaves it and applies Z^s to the control (phase kickback)
+            sgn = self.need_xbasis(b)
+            if sgn is None:
                 return False
-            if bit:
-                self.apply1(b, 'x', ())
+            if sgn:
+                self.apply1(a, 'z', ())
             return True
         return False
+
+    def need_xbasis(self, w):
+        """-> 0 for |+>, 1 for |->; snaps a qubit close to one of them (cost added to delta).  None otherwise."""
+        st = self.q[w]
+        if st[0] == 'b':
+            return None
+        v, r = st[1], st[2]
+        m2 = []
+        for sg in (1, -1):
+            re, im = v[0][0] + sg * v[1][0], v[0][1] + sg * v[1][1]
+            m2.append(Fraction(re * re + im * im, 2 << (2 * P)))        # |<s|v>|^2 = |v0 +- v1|^2 / 2
+        sgn = 0 if m2[0] >= m2[1] else 1
+        if m2[1 - sgn] > Fraction(1, 10 ** 12):
+            return None
+        lo = sqrt_lo(m2[sgn]) - Fraction(r, ONE)                       # |<s|v_true>| >= |<s|v>| - r
+        cost = sqrt_hi(max(Fraction(0), 2 - 2 * lo)) if lo < 1 else Fraction(0)
+        self.delta += cost
+        h = bc._isqrt2()[0]                                            # interval of 1/sqrt2
+        mid = (h[0] + h[1]) >> 1
+        rad = 2 * (h[1] - h[0]) + 4
+        self.q[w] = ('v', [(mid, 0), ((-mid if sgn else mid), 0)], rad)
+        return sgn
 
 
 def product_state(n, gl, bits):
@@ -678,7 +710,9 @@ def refute_lower(n, gl_in, gl_out, lossy, budget=60.0, inputs=None):
         return None
     best = None
     if inputs is None:
-        inputs = [tuple([1] * n), tuple([0] * n), tuple(i % 2 for i in range(n)), tuple((i + 1) % 2 for i in range(n))]
+        inputs = [tuple([1] * n), tuple([0] * n), tuple(i % 2 for i in range(n)), tuple((i + 1) % 2 for i in range(n)),
+                  tuple(['+'] * n), tuple([0] + ['+'] * (n - 1)), tuple([1] + ['-'] * (n - 1)),
+                  tuple(['+'] * (n - 1) + [0])]
     for bits in inputs:
         if time.time() - t0 > budget:
             break
