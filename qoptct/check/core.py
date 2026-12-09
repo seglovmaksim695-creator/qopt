@@ -11,6 +11,8 @@ Statuses (the only four):
   UNKNOWN            anything else.  This is the default answer; every failed stage is listed.
 Order of the stages: standard-reader gate -> aligned path sums -> Pauli-frame normal form -> miter -> epsilon status
 (the bound is always computed with the twin; the stages differ only in how the twin is proved equal to IN) ->
+skeleton walk (V21, qoptct.rot.skelwalk; only when everything before failed: re-synthesised 2-qubit blocks and 1-qubit
+chains, rigorous 4x4 block bounds; PROVED-WITHIN-EPS only, or REFUTED by a rigorous lower bound > max(1e-6, eps)) ->
 numerical refutation.
 Qubit permutation: never guessed.  `perm` = [p0, p1, ...] says "qubit i of IN is on wire p[i] of OUT" (a compiler
 that routed or elided swaps); the swaps that undo it are appended to the TEXT of OUT before anything is read, so the
@@ -145,6 +147,8 @@ def check_texts(ref_text, out_text, eps='1e-12', budget=30.0, perm=None, ulps=64
         why_unknown.append('our reader cannot handle the files: %s: %s' % (type(e).__name__, str(e)[:200]))
     if res is not None and res[0] in ('PROVED', STATUS_EPS):
         return _finish(rep, res[0], None, t0)
+    if res is not None and res[0] == 'REFUTED':
+        return _finish(rep, 'REFUTED', res[1], t0)
     if res is not None:
         why_unknown.append(res[1])
     if refute:
@@ -189,7 +193,7 @@ def _prove_pair(rep, ref_text, out_text, eps, budget, ulps):
         b_ref, _ = bound_pairs(strip_gph(p_ref_x), strip_gph(p_ref_s))
         b_out, terms = bound_pairs(strip_gph(p_real), strip_gph(p_twin))
     except TwinMismatch as e:
-        return 'NOT_PROVED', 'no bound: %s' % e
+        return _skeleton(rep, ref_text, out_text, eps, d_read, budget, 'NOT_PROVED', 'no bound: %s' % e)
     r = _prove_ordered(rep, n, p_twin, p_ref_s, budget, eps)
     verdict, total = add_proof_bound(r, b_ref + b_out + d_read)
     rep['proof'] = {k: v for k, v in r.items() if k not in ('tried',)}
@@ -199,4 +203,75 @@ def _prove_pair(rep, ref_text, out_text, eps, budget, ulps):
     if r.get('verdict') == 'INTERNAL':
         rep['notes'].append('INTERNAL verdict of a prover (a bug, not a proof): %s' % r.get('why'))
     st, why = decide(verdict, total, eps)
+    if st == 'NOT_PROVED':
+        return _skeleton(rep, ref_text, out_text, eps, d_read, budget, st, why)
     return st, why
+
+
+def _skeleton(rep, ref_text, out_text, eps, d_read, budget, st, why):
+    """V21: the skeleton walk (qoptct.rot.skelwalk), tried only after every other prover failed.  It can only turn
+    NOT_PROVED into PROVED-WITHIN-EPS (bound = walk bound on the Qiskit readings + reader discrepancy of both files, FIX5)
+    or, with a rigorous LOWER bound of the distance > max(1e-6, eps), into REFUTED.  Never into PROVED."""
+    from ..rot.skelwalk import WalkFail, read_gates, refute_lower, walk
+    t = time.time()
+    sk = rep['skeleton'] = dict(reader_discrepancy=fmt_up(d_read))
+    try:
+        n1, g1 = read_gates(ref_text)
+        n2, g2 = read_gates(out_text)
+        if n1 != n2:
+            raise WalkFail('different number of qubits')
+        # the walk goes on past eps only to report the needed eps (and to find a lower bound); above 0.1 it stops
+        w = walk(n1, g1, g2, max(eps, Fraction(1, 10)), budget)
+    except Exception as e:  # noqa: BLE001 -- WalkFail or anything else: no bound, the answer stays as it was
+        if not isinstance(e, WalkFail):
+            e = WalkFail('%s: %s' % (type(e).__name__, str(e)[:200]))
+        sk['why'] = str(e)
+        _stage(rep, 'skeleton', 'UNKNOWN', time.time() - t, str(e))
+        return st, '%s | skeleton walk: %s' % (why, e)
+    total = w['bound'] + d_read
+    sk.update(total=str(total), total_upper=fmt_up(total), walk_bound=fmt_up(w['bound']), steps=w['steps'],
+              lossy_steps=len(w['lossy']),
+              lossy_first=[dict(kind=k, wires=list(p), float_cost=ef, in_gates=ia[:6], out_gates=ib[:6])
+                           for k, p, ef, ia, ib in sorted(w['lossy'], key=lambda x: -x[2])[:20]])
+    if total <= eps:
+        _stage(rep, 'skeleton', 'PROVED_UP_TO_BOUND', time.time() - t, None)
+        rep['bound'] = dict(total=str(total), total_upper=fmt_up(total), method='skeleton-walk',
+                            walk_bound=fmt_up(w['bound']), reader_discrepancy=fmt_up(d_read),
+                            old_bound=(rep.get('bound') or {}).get('total_upper'))
+        rep['proof'] = dict(verdict='PROVED_UP_TO_BOUND', method='skeleton-walk', steps=w['steps'])
+        return STATUS_EPS, None
+    msg = 'skeleton walk: rigorous bound %s > eps (needed eps)' % fmt_up(total)
+    _stage(rep, 'skeleton', 'BOUND_ABOVE_EPS', time.time() - t, msg)
+    t = time.time()
+    try:
+        lo = refute_lower(n1, g1, g2, w['lossy'], budget / 2)
+    except Exception as e:  # noqa: BLE001 -- no lower bound
+        lo = None
+        sk['lower_bound_error'] = '%s: %s' % (type(e).__name__, str(e)[:200])
+    if lo is not None:
+        low = lo['lower'] - d_read
+        sk['lower_bound'] = dict(lower=fmt_low(low) if low > 0 else '0', input_bits=lo['input'], dropped_gates=lo['dropped'],
+                                 d_in_inprime_lower=fmt_low(lo['d_in_inprime']), d_inprime_out_upper=fmt_up(lo['d_inprime_out']),
+                                 reader_discrepancy=fmt_up(d_read))
+        if low > max(Fraction(1, 10 ** 6), eps):
+            _stage(rep, 'skeleton-lower', 'REFUTED', time.time() - t, None)
+            rep['counterexample'] = dict(input_basis_state=lo['input'], distance_lower_bound=fmt_low(low),
+                                         method='product-state lower bound minus skeleton-walk upper bound')
+            return 'REFUTED', 'rigorous lower bound of the distance %s > max(1e-6, eps) (input |%s...>)' % (
+                fmt_low(low), lo['input'][:16])
+        _stage(rep, 'skeleton-lower', 'BELOW_THRESHOLD', time.time() - t, 'lower bound %s' % fmt_low(low))
+        msg += '; rigorous lower bound %s' % (fmt_low(low) if low > 0 else '0')
+    return st, '%s | %s' % (why, msg)
+
+
+def fmt_low(x, digits=3):
+    """decimal text <= x (x > 0)"""
+    x = Fraction(x)
+    s = '%.*e' % (digits - 1, float(x))
+    v = Fraction(s)
+    while v > x:
+        m, e = s.split('e')
+        m = Fraction(m) - Fraction(1, 10 ** (digits - 1))
+        s = '%.*fe%s' % (digits - 1, float(m), e)
+        v = Fraction(s)
+    return s
