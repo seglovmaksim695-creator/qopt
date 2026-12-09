@@ -206,3 +206,28 @@ def test_refute_lower_on_dropped_phases():
     if lo is not None:
         assert float(lo['lower']) <= truth + 1e-12
     del rng
+
+
+@pytest.mark.parametrize('drop_at', [3, 7, 12])
+def test_walk_single_dropped_phase_is_tight(drop_at):
+    """QFT on 7 qubits, one controlled phase of OUT replaced by its 1-qubit part (canary k106 of V22): the walk must take
+    the IN block as the local step (not the smaller OUT phases one by one), so its bound is the truth 2 sin(l/8) up to
+    rounding, and the lower bound is positive and <= the truth."""
+    n = 7
+    lst = []
+    for j in range(n - 1, -1, -1):
+        lst.append(('h', (j,), ()))
+        for k in range(j - 1, -1, -1):
+            lst.append(('cp', (j, k), (math.pi / 2 ** (j - k + 8),)))
+    cps = [i for i, g in enumerate(lst) if g[0] == 'cp']
+    i = cps[drop_at]
+    lam = lst[i][2][0]
+    out = lst[:i] + [('p', (lst[i][1][0],), (lam / 2,)), ('p', (lst[i][1][1],), (lam / 2,))] + lst[i + 1:]
+    truth = _true(_unitary(n, lst), _unitary(n, out))
+    assert abs(truth - 2 * math.sin(lam / 8)) < 1e-12
+    gi, go = _gl(lst), _gl(out)
+    w = sw.walk(n, gi, go, None, 30)
+    assert float(w['bound']) >= truth * (1 - 1e-9)
+    assert float(w['bound']) <= truth * 1.001
+    lo = sw.refute_lower(n, gi, go, w['lossy'], 20)
+    assert lo is not None and 0 < float(lo['lower']) <= truth + 1e-12

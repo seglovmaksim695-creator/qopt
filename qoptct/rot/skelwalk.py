@@ -515,6 +515,25 @@ class Walk:
         self._flush(b)
         return d
 
+    def _enables(self, c, ra, rb):
+        """after the local step c, is a pair (other than c's) at the front of both its wires on that side and ready on
+        the other side?"""
+        side, other_ready, pmap = (self.A, rb, c['pa']) if c['ia'] else (self.B, ra, c['pb'])
+        pos = list(side.pos)
+        for w, k in (pmap or {}).items():
+            pos[w] = k
+        for w in (c['a'], c['b']):
+            i = side.front(w, pos)
+            if i is None:
+                continue
+            ws = side.wires(i)
+            if len(ws) != 2:
+                continue
+            x = ws[0] if ws[1] == w else ws[1]
+            if side.front(x, pos) == i and (min(ws), max(ws)) in other_ready:
+                return True
+        return False
+
     def run(self, limit, deadline):
         """-> err (Fraction).  WalkFail when the bound exceeds `limit` (Fraction or None) or time is out."""
         for w in range(self.n):
@@ -542,10 +561,20 @@ class Walk:
                 for p in rb:
                     cands.append(self._candidate(p[0], p[1], False, True))
                 chosen = min(cands, key=lambda c: c['ef'])
-                if chosen['ef'] > 1e-6 and brings < max_brings:
-                    # V22: a costly step.  Try to make a pair ready on both sides by an exact commutation (bring);
-                    # keep it only if the new matched step is cheaper, else undo.  Walks without a step above 1e-6
-                    # are unchanged.
+                if chosen['ef'] > 1e-12 and not (chosen['ia'] and chosen['ib']):
+                    # V22 (only a choice): prefer a local step after which some pair is ready on BOTH sides, when it
+                    # costs at most 4x the cheapest one.  Without it a phase missing in OUT made the walk consume the
+                    # smaller OUT phases one by one as local steps (canary k106) and lose the lower bound.
+                    en = [c for c in cands if not (c['ia'] and c['ib']) and self._enables(c, ra, rb)]
+                    if en:
+                        e = min(en, key=lambda c: c['ef'])
+                        if e['ef'] <= 4 * chosen['ef']:
+                            chosen = e
+                if chosen['ef'] > 1e-2 and brings < max_brings:
+                    # V22: a costly step (a structural mismatch, not a small numeric difference: with 1e-6 a dropped
+                    # tiny phase made the walk split later blocks and lose the lower bound -- canary k106).  Try to make
+                    # a pair ready on both sides by an exact commutation (bring); keep it only if the new matched step
+                    # is cheaper, else undo.  Walks without a step above 1e-2 are unchanged.
                     for side, pairs in ((self.A, [p for p in rb if p not in ra]), (self.B, [p for p in ra if p not in rb])):
                         for p in pairs:
                             tok = side.bring(p[0], p[1])
