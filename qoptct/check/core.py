@@ -220,7 +220,8 @@ def _skeleton(rep, ref_text, out_text, eps, d_read, budget, st, why):
         n2, g2 = read_gates(out_text)
         if n1 != n2:
             raise WalkFail('different number of qubits')
-        w = walk(n1, g1, g2, None, budget)
+        # the walk goes on past eps only to report the needed eps (and to find a lower bound); above 0.1 it stops
+        w = walk(n1, g1, g2, max(eps, Fraction(1, 10)), budget)
     except Exception as e:  # noqa: BLE001 -- WalkFail or anything else: no bound, the answer stays as it was
         if not isinstance(e, WalkFail):
             e = WalkFail('%s: %s' % (type(e).__name__, str(e)[:200]))
