@@ -301,17 +301,26 @@ def distance_bound(A, B):
         ci = down(Fraction(tr_i, 1 << (2 * P)) / sq, 110)
     else:
         cr, ci = Fraction(1), Fraction(0)
-    tot = Fraction(0)
+    # V22 (speed, same exact value): c = (a + i b) / 2^110 with integers a, b, so U0 - c V0 is an integer matrix in units
+    # 2^-(P + 110) and the sum of squares is an exact integer
+    a_, b_ = int(cr * (1 << 110)), int(ci * (1 << 110))
+    if Fraction(a_, 1 << 110) != cr or Fraction(b_, 1 << 110) != ci:
+        raise CertError('internal: the phase is not a multiple of 2^-110')
+    tot_i = 0
     for i in range(dim):
+        Ui, Vi = U[i], V[i]
         for j in range(dim):
-            vr, vi = Fraction(V[i][j][0], ONE), Fraction(V[i][j][1], ONE)
-            er = Fraction(U[i][j][0], ONE) - (cr * vr - ci * vi)
-            ei = Fraction(U[i][j][1], ONE) - (cr * vi + ci * vr)
-            tot += er * er + ei * ei
+            (ur, ui), (vr, vi) = Ui[j], Vi[j]
+            er = (ur << 110) - (a_ * vr - b_ * vi)
+            ei = (ui << 110) - (a_ * vi + b_ * vr)
+            tot_i += er * er + ei * ei
+    tot = Fraction(tot_i, 1 << (2 * (P + 110)))
     c2 = cr * cr + ci * ci
     cabs_hi = sqrt_hi(c2)
     frob = sqrt_hi(tot) + Fraction(ru, ONE) + cabs_hi * Fraction(rv, ONE) + abs(c2 - 1)
     # V22: the same statement with the OPERATOR norm of U0 - c V0 (rigorous, see op_norm_bound); never larger than frob
+    if frob < Fraction(1, 1 << 120):                     # negligible: not worth the work
+        return frob
     try:
         op = _op_distance_bound(U, ru, V, rv)
     except Exception:  # noqa: BLE001 -- any failure of the optional tighter bound: keep the Frobenius bound
@@ -408,12 +417,18 @@ def _op_distance_bound(U, ru, V, rv):
     dim = len(U)
     D = [[(U[i][j][0] * (1 << _QC) - (a * V[i][j][0] - b * V[i][j][1]),
            U[i][j][1] * (1 << _QC) - (a * V[i][j][1] + b * V[i][j][0])) for j in range(dim)] for i in range(dim)]
-    mu = op_norm2_hi(D)                                  # unit 2^-(P + _QC), squared
+    # speed: keep the top ~64 bits.  D = 2^s D' + E, every component of E in [0, 2^s): ||E||_op <= ||E||_F < 2^s sqrt(2 dim^2)
+    big = max(max(abs(x), abs(y)) for row in D for x, y in row)
+    s = max(0, big.bit_length() - 64)
+    if s:
+        D = [[(x >> s, y >> s) for x, y in row] for row in D]
+    mu = op_norm2_hi(D)                                  # unit 2^-(P + _QC - s), squared
     if mu is None:
         return None
     c2 = cr * cr + ci * ci
-    return (sqrt_hi(Fraction(mu, 1 << (2 * (P + _QC)))) + Fraction(ru, ONE) + sqrt_hi(c2) * Fraction(rv, ONE)
-            + abs(c2 - 1))
+    trunc = Fraction(math.isqrt(2 * dim * dim) + 1, 1) if s else 0
+    return ((sqrt_hi(Fraction(mu, 1 << (2 * (P + _QC - s)))) if P + _QC - s >= 0 else sqrt_hi(mu * (1 << (2 * (s - P - _QC)))))
+            + trunc * Fraction(1 << s, 1 << (P + _QC)) + Fraction(ru, ONE) + sqrt_hi(c2) * Fraction(rv, ONE) + abs(c2 - 1))
 
 
 def block_bound(old, new, qubits):
