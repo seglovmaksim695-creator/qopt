@@ -339,19 +339,38 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
         # objective cx / auto: the CX-only search (as before D1) runs first, then the depth-aware one; final choice by key
         def kbal(n_, p):          # Q2: the smooth CX + depth key finds window combinations that the lexicographic key cannot reach
             return objective_key('balanced', cx_cost(p), prims_depth(n_, p)) or INF
-        keys = (None, kf) if objective == 'cx' else ((None, kf, kbal) if objective == 'auto' else (kf,))
-        for start in starts:
-            for sk in keys:
-                cur = pauli_optimize_rounds(n, start, rounds=fa['rounds'] if fa else 3, budget=pauli_budget / len(starts),
-                                            post=light, final=light, key=sk, **kw)
-                if fa and fa['work2']:
-                    set_work_limit(fa['work2'], fa['max_window'])
-                    cur = pauli_optimize_rounds(n, cur, rounds=fa['rounds2'], budget=pauli_budget / len(starts),
-                                                post=light, final=light, ks=fa['ks2'], key=sk)
-                    set_work_limit(fa['work'], fa['max_window'])
-                cur = optimize_prims(n, cur)
-                if best is None or key(cur) < key(best):
-                    best = cur
+        def kfc(n_, p):           # the dev key: CX first, depth only breaks ties
+            return objective_key('cx', cx_cost(p), prims_depth(n_, p)) or INF
+
+        def devkey(p):
+            c = counts(p)
+            return kfc(n, p) + (c['arbitrary'] + c['t_like'],)
+
+        def search(keys, best, kk=key):
+            for start in starts:
+                for sk in keys:
+                    cur = pauli_optimize_rounds(n, start, rounds=fa['rounds'] if fa else 3, budget=pauli_budget / len(starts),
+                                                post=light, final=light, key=sk, **kw)
+                    if fa and fa['work2']:
+                        set_work_limit(fa['work2'], fa['max_window'])
+                        cur = pauli_optimize_rounds(n, cur, rounds=fa['rounds2'], budget=pauli_budget / len(starts),
+                                                    post=light, final=light, ks=fa['ks2'], key=sk)
+                        set_work_limit(fa['work'], fa['max_window'])
+                    cur = optimize_prims(n, cur)
+                    if best is None or kk(cur) < kk(best):
+                        best = cur
+            return best
+        if objective == 'cx':
+            best = search((None, kf), best)
+        elif objective == 'auto':
+            # Q2 rule: first the result of the CX-only search (as in dev); it is returned when it is not deeper than the input,
+            # the depth-aware candidates are tried only when it is deeper
+            dev_best = search((None, kfc), best, devkey)
+            if dev_best is not None and prims_depth_acc(n, dev_best) <= acc_in[0]:
+                return dev_best
+            best = search((kf, kbal), dev_best)
+        else:
+            best = search((kf,), best)
         if objective != 'cx':
             # Q2: depth-aware layered synthesis (commuting layers, parallel rotations), CX-saving windows within the depth cap
             from .paulilayers import hybrid

@@ -125,3 +125,19 @@ def test_cx_objective_unchanged_by_q2():
     text = qaoa_text(6, 2, 4)
     out, rep = pauli_text(text, None, 30.0, False, 20.0, fast=dict(work=300), objective='cx')
     assert out is not None and rep['status'] == 'PROVED'
+
+
+@pytest.mark.parametrize('seed,n,p', [(1, 5, 1), (2, 6, 2), (3, 7, 2), (4, 6, 1)])
+def test_auto_selection_rule_dev_result_unless_deeper_than_input(seed, n, p):
+    """auto: the CX-only (dev) result is returned when it is not deeper than the input; only a deeper one is replaced
+    (by a candidate that is not deeper than the input)."""
+    text = qaoa_text(n, p, seed)
+    fast = dict(work=300)
+    dev, drep = pauli_text(text, None, 30.0, False, 20.0, fast=fast, objective='cx')
+    out, rep = pauli_text(text, None, 30.0, False, 20.0, fast=fast)
+    assert out is not None and rep['status'] == 'PROVED'
+    d_in = count_text(text)[1]
+    if dev is not None and count_text(dev)[1] <= d_in:
+        assert count_text(out)[0] <= count_text(dev)[0]
+    else:
+        assert count_text(out)[1] <= d_in
