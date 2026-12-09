@@ -41,11 +41,15 @@ def test_block_bound_basics():
     assert bc.block_bound(same, same, (0, 1)) < Fraction(1, 10 ** 25)
     assert bc.block_bound([('h', (0,), []), ('h', (0,), [])], [], (0, 1)) < Fraction(1, 10 ** 25)
     assert bc.block_bound([('t', (0,), [])] * 8, [], (0, 1)) < Fraction(1, 10 ** 25)
-    assert bc.block_bound([('t', (0,), [])] * 7, [], (0, 1)) > Fraction(7, 10)          # T^7 is not the identity
+    # T^7 is not the identity: the true distance is 2 sin(pi/16) = 0.3902 (eigenphases 0, -pi/4).  V22: the bound is now in
+    # the operator norm (was Frobenius, > 0.7); it must stay >= the truth and is tight
+    b7 = bc.block_bound([('t', (0,), [])] * 7, [], (0, 1))
+    assert Fraction(39018, 100000) < b7 < Fraction(3903, 10000)
     # a global phase is free, a 1e-9 shift of an angle is not
     assert bc.block_bound([('rz', (0,), [0.3])], [('p', (0,), [0.3])], (0, 1)) < Fraction(1, 10 ** 25)
     b = bc.block_bound([('rz', (0,), [0.3])], [('rz', (0,), [0.3 + 1e-9])], (0, 1))
-    assert Fraction(9, 10 ** 10) < b < Fraction(2, 10 ** 9)
+    # true distance 2 sin(1e-9 / 4) = 5.0e-10 (V22 operator norm; the Frobenius bound was ~1.4e-9)
+    assert Fraction(49, 10 ** 11) < b < Fraction(51, 10 ** 11)
 
 
 def test_many_hadamards_do_not_blow_up_the_bound():

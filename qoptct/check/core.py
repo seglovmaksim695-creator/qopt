@@ -252,11 +252,18 @@ def _skeleton(rep, ref_text, out_text, eps, d_read, budget, st, why):
         low = lo['lower'] - d_read
         sk['lower_bound'] = dict(lower=fmt_low(low) if low > 0 else '0', input_bits=lo['input'], dropped_gates=lo['dropped'],
                                  d_in_inprime_lower=fmt_low(lo['d_in_inprime']), d_inprime_out_upper=fmt_up(lo['d_inprime_out']),
-                                 reader_discrepancy=fmt_up(d_read))
+                                 reader_discrepancy=fmt_up(d_read), cut=list(lo.get('cut', (0, 0))))
         if low > max(Fraction(1, 10 ** 6), eps):
             _stage(rep, 'skeleton-lower', 'REFUTED', time.time() - t, None)
+            cut = tuple(lo.get('cut', (0, 0)))
             rep['counterexample'] = dict(input_basis_state=lo['input'], distance_lower_bound=fmt_low(low),
                                          method='product-state lower bound minus skeleton-walk upper bound')
+            if cut != (0, 0):
+                # V22: the input is the input of the MIDDLE part after cutting the first cut[0] and the last cut[1]
+                # gates, identical in IN and IN' (unitary invariance; qoptct.rot.lowerq)
+                rep['counterexample'].update(common_prefix_gates_cut=cut[0], common_suffix_gates_cut=cut[1],
+                                             method='product-state lower bound (with projections) on the middle part '
+                                                    'minus skeleton-walk upper bound')
             return 'REFUTED', 'rigorous lower bound of the distance %s > max(1e-6, eps) (input |%s...>)' % (
                 fmt_low(low), lo['input'][:16])
         _stage(rep, 'skeleton-lower', 'BELOW_THRESHOLD', time.time() - t, 'lower bound %s' % fmt_low(low))
