@@ -210,7 +210,7 @@ def _upgrade(n, base, segs, cap, post, work_ok, span=3):
 
 def hybrid(n, prims, cap, post=None, work_ok=None, upgrade=True):
     """Layered synthesis (both normal-form variants), then CX-saving Rustiq replacement of subgroups while the depth of the
-    whole stays <= cap.  -> prims, the best by (depth > cap, CX, depth).  Raises SynthFailed when no variant worked."""
+    whole stays <= cap (None: the depth of the layered result).  -> prims, the best by (depth > cap, CX, depth).  Raises SynthFailed when no variant worked."""
     from .depth import prims_depth
     from .opt import cx_cost
     best = None
@@ -219,11 +219,12 @@ def hybrid(n, prims, cap, post=None, work_ok=None, upgrade=True):
             base, segs = layered(n, prims, split)
         except SynthFailed:
             continue
-        cur = _upgrade(n, base, segs, cap, post, work_ok) if (upgrade and segs) else base
+        lim = cap if cap is not None else prims_depth(n, post(n, base) if post else base)    # None: add no depth
+        cur = _upgrade(n, base, segs, lim, post, work_ok) if (upgrade and segs) else base
         if post is not None:
             cur = post(n, cur)
         d = prims_depth(n, cur)
-        k = (d > cap, cx_cost(cur), d)
+        k = (d > lim, cx_cost(cur), d) if cap is not None else (d, cx_cost(cur))
         if best is None or k < best[0]:
             best = (k, cur)
     if best is None:
