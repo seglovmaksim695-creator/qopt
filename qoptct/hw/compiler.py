@@ -303,6 +303,8 @@ def _key(objective):
         return lambda c: (c.metrics["twoq"], c.metrics["depth2q"], -c.metrics["fid"])
     if objective == "depth":
         return lambda c: (c.metrics["depth2q"], c.metrics["twoq"], -c.metrics["fid"])
+    if objective == "balanced":
+        return lambda c: (c.metrics["twoq"] + c.metrics["depth2q"], -c.metrics["fid"])
     return lambda c: (-c.metrics["fid"], c.metrics["twoq"])
 
 
@@ -320,7 +322,7 @@ LAYOUTS = (("greedy", 2), ("greedy", 1), ("line", 0), ("chain", 0), ("chain", 1)
 
 
 def route_hw(qc, dev, layouts=(), seconds=20.0, trials=None, seed=0, top=6, name="hw", variants=None, noise=True,
-             do_relocate=True, objective="fid", log=None, work=None):
+             do_relocate=True, objective="fid", log=None, work=None, rebuild=True):
     """Candidates of the qoptct router for the logical circuit ``qc`` (any gates; flattened here).
 
     The search is a small bandit over (router variant, initial-layout kind): every arm is tried once, then most
@@ -422,6 +424,7 @@ def route_hw(qc, dev, layouts=(), seconds=20.0, trials=None, seed=0, top=6, name
         order.append(by_n[k]); order.append(by_w[k])
     cands = []
     seen = set()
+    n_base = 0
     for cost, tid, ops, l, lf, par, nsw, commute, arm_name, wlog in order:
         if tid in seen:
             continue
@@ -430,13 +433,29 @@ def route_hw(qc, dev, layouts=(), seconds=20.0, trials=None, seed=0, top=6, name
         if sig in seen:
             continue
         seen.add(sig)
-        circ = finish(R.to_circuit(nodeset(commute)[0], ops, dev.n), dev)
+        raw = R.to_circuit(nodeset(commute)[0], ops, dev.n)
+        circ = finish(raw, dev)
         init, fin = list(l), [lf[wire[i]] for i in range(nl)]
-        if do_relocate:
-            circ, init, fin = relocate(circ, init, fin, dev)
-        cands.append(Cand(name, circ, init, fin, analyze(circ, dev, fin), 0.0,
-                          note=f"{arm_name}; swaps={nsw}; est={cost}; trials={n_tr}; route_s={t_route:.0f}"))
-        if len(cands) >= top:
+        variants = [(name, circ, "")]
+        if rebuild:   # HW3: qoptct's proved text optimizer on the routed circuit (SWAPs still visible), then the native finish
+            from .native import rebuild_routed
+            rb, rinfo = rebuild_routed(raw, dev, init, fin, objective)
+            if rb is not None:
+                try:
+                    c2 = finish(rb, dev)
+                    if valid_for(c2, dev):
+                        variants.append((name + "+blk", c2, f"; blk-text={rinfo.get('text_status')}"))
+                except Exception as e:
+                    if log:
+                        log(f"routed rebuild failed: {type(e).__name__}: {e}")
+        n_base += 1
+        for vname, vc, vnote in variants:
+            ci, cf = init, fin
+            if do_relocate:
+                vc, ci, cf = relocate(vc, init, fin, dev)
+            cands.append(Cand(vname, vc, ci, cf, analyze(vc, dev, cf), 0.0,
+                              note=f"{arm_name}; swaps={nsw}; est={cost}; trials={n_tr}; route_s={t_route:.0f}{vnote}"))
+        if n_base >= top:
             break
     total = time.time() - t_start
     for c in cands:
@@ -451,7 +470,8 @@ class HwUnverified(ValueError):
 
 def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fid", strategies=None, verify=True,
                max_verify_qubits=24, qopt=True, qopt_seconds=None, alternatives=(), log=None, mode="fast",
-               require_proof=False, formal_qubits=12, allow_unverified=False, verify_all=False, require_qcec=False):
+               require_proof=False, formal_qubits=12, allow_unverified=False, verify_all=False, require_qcec=False,
+               rebuild=True):
     """Compile the unitary circuit ``qc`` for ``backend`` (name, backend object or :class:`Device`).
 
     mode: ``"fast"`` (default) -- a reproducible work budget (Qiskit O3 for 3 seeds, router search of about
@@ -459,6 +479,8 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
     about 10 s per circuit on an idle machine; the same input gives the same circuit unless an emergency wall-clock cap
     fires, see ``HwResult.reproducible``); ``"deep"`` -- the old wall-clock budgets (``seconds`` 20 per variant,
     ``qopt_seconds`` 60, seeds (0,)).  Explicit ``seconds`` / ``trials`` / ``qopt_seconds`` / ``seeds`` always win.
+    rebuild (HW3): also try qoptct's proved text optimizer on the routed circuit and on the native circuit (candidates named
+    ``...+blk``; each is verified end to end like all others).
     strategies: subset of ("qiskit", "qopt+qiskit", "hw", "qopt+hw"); default all (the qopt variants only when the
     circuit has Clifford+T parts that qoptct improves).
     alternatives: equivalent logical circuits (same qubit order) to compile as well; they enter as "qopt+qiskit" /
@@ -515,7 +537,7 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
             c = qiskit_o3(qc, dev, sd)
             cands.append(c); lay.append(c.init_map)
     if "hw" in strategies:
-        cands += route_hw(qc, dev, lay[:2], seconds, trials, seed=s0, objective=objective, log=log, work=work)
+        cands += route_hw(qc, dev, lay[:2], seconds, trials, seed=s0, objective=objective, log=log, work=work, rebuild=rebuild)
         qs = [c for c in cands if c.name == "qiskit"]
         if qs:  # Qiskit's best result moved to the best-calibrated isomorphic region (exact fidelity re-ranking)
             t1 = time.time()
@@ -536,11 +558,25 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
                 cands.append(c); lay.append(c.init_map)
         if "qopt+hw" in strategies:
             for c in route_hw(alt, dev, lay[:2], seconds, trials, seed=s0, name="qopt+hw", objective=objective, log=log,
-                              work=work):
+                              work=work, rebuild=rebuild):
                 c.note += f" alt={k}"
                 cands.append(c)
     if not cands:
         raise ValueError("no candidate (empty strategy list?)")
+    if rebuild:   # HW3: native rebuild of the two best candidates of every strategy (qoptct text optimizer on CZ/ECR/CX circuits)
+        from .native import rebuild_native
+        t_rb = time.time()
+        by = {}
+        for c in sorted(cands, key=_key(objective)):
+            if not c.name.endswith("+blk"):
+                by.setdefault(c.name, []).append(c)
+        for nm, lst in by.items():
+            for c in lst[:2]:
+                new_c, rinfo = rebuild_native(c.circuit, dev, c.init_map, c.final_map, objective)
+                if new_c is not None:
+                    cands.append(Cand(nm + "+blk", new_c, c.init_map, c.final_map, analyze(new_c, dev, c.final_map),
+                                      time.time() - t_rb, note=c.note + f" +native-blk({rinfo['text_status']})"))
+        say(f"native rebuild: {time.time() - t_rb:.1f} s")
     key = _key(objective)
     best = {}
     for c in sorted(cands, key=key):

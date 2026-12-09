@@ -68,8 +68,11 @@ def main_hw(argv=None):
     p.add_argument("--formal-qubits", type=int, default=12, help="largest number of used qubits for the formal QCEC check (default 12)")
     p.add_argument("--allow-unverified", action="store_true", help="if no candidate can be verified, write the Qiskit result "
                    "flagged unverified (exit code 2); default: no output")
-    p.add_argument("--objective", choices=["fid", "twoq", "depth"], default="fid",
-                   help="fid: expected fidelity from calibration (default); twoq: two-qubit gates; depth: two-qubit depth")
+    p.add_argument("--objective", choices=["fid", "twoq", "depth", "balanced"], default="fid",
+                   help="fid: expected fidelity from calibration (default); twoq: two-qubit gates; depth: two-qubit depth; "
+                   "balanced: two-qubit gates + two-qubit depth")
+    p.add_argument("--no-rebuild", action="store_true", help="skip the rebuild of routed / native circuits by the qoptct text "
+                   "optimizer (candidates named ...+blk)")
     p.add_argument("--strategies", default="qiskit,qopt+qiskit,hw,qopt+hw", help="comma-separated subset")
     p.add_argument("--no-qopt", action="store_true", help="skip the logical CX/T optimization")
     p.add_argument("--no-verify", action="store_true")
@@ -105,7 +108,7 @@ def main_hw(argv=None):
                        strategies=a.strategies.split(","), verify=not a.no_verify, qopt=not a.no_qopt,
                        qopt_seconds=a.qopt_seconds if a.qopt_seconds is not None else (60.0 if a.deep else None),
                        max_verify_qubits=a.max_verify_qubits, mode="deep" if a.deep else "fast",
-                       require_proof=a.require_proof, require_qcec=a.require_qcec, formal_qubits=a.formal_qubits, allow_unverified=a.allow_unverified,
+                       require_proof=a.require_proof, require_qcec=a.require_qcec, formal_qubits=a.formal_qubits, allow_unverified=a.allow_unverified, rebuild=not a.no_rebuild,
                        log=lambda s: print(s, file=sys.stderr))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)

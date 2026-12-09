@@ -12,7 +12,11 @@ followed by a swap network that carries logical qubit i to the position of ``fin
 ``init_map`` are marked *ancillary* in both circuits, so QCEC compares the circuits on the subspace where they start in
 |0> and requires that the outputs agree there (ancillas are NOT garbage: they must return to |0>).
 
-Labels (FIX5, after audit AUD5 H2: NO label of this module is a proof; ``proved-*`` is reserved for the exact provers
+HW3: when the compiled circuit uses exactly the n logical qubits (no routing ancilla), :func:`rot_proof` gives a RIGOROUS label first:
+``proved-within-eps`` (qoptct.rot.epsilon: operator-norm distance <= 1e-9 up to a global phase, interval arithmetic) -- the only
+labels of this module that are proofs; all others below are not.
+
+Labels (FIX5, after audit AUD5 H2: NO QCEC / numeric label of this module is a proof; ``proved-*`` is reserved for the exact provers
 of qoptct.verify / qoptct.dyadic, which do not read arbitrary-angle hardware circuits):
   ``checked-qcec``     QCEC answered ``equivalent`` or ``equivalent_up_to_global_phase`` (``probably_equivalent`` is a
                        sampling answer and is NOT accepted).  QCEC computes with floating-point decision diagrams and
@@ -30,6 +34,10 @@ from ..rot.qasm import _special_kind as _kind, std_name as _std
 from .check import _compact, verify_compiled
 
 CHECKED_QCEC = "checked-qcec"
+PROVED_EPS = "proved-within-eps"   # HW3: rigorous bound from qoptct.rot.epsilon.check_texts (only without extra qubits)
+PROVED_EXACT = "proved-exact"
+ROT_EPS = "1e-9"
+ROT_BUDGET = 60.0
 BASIS = ["u", "cx", "swap"]
 QCEC_SEED = 20261207   # fixed seed of the QCEC simulation checker (0 would mean: new random stimuli on every call)
 
@@ -88,15 +96,44 @@ def qcec_equivalence(A, B, src, k, timeout=60.0, method="auto"):
     return str(r.equivalence).rsplit(".", 1)[-1]
 
 
+def rot_proof(logical, comp, init_map, final_map, eps=ROT_EPS, budget=ROT_BUDGET):
+    """HW3: rigorous end-to-end check by qoptct.rot.epsilon.check_texts.  Only when the compiled circuit uses exactly the n qubits of
+    the logical circuit (no routing ancillas: the circuits are then compared as full unitaries, the swap network of the output
+    permutation is appended to the logical side).  -> ``proved-exact`` | ``proved-within-eps`` (operator distance <= eps up to a
+    global phase, interval arithmetic, standard-reader discrepancy included) | None (no proof: caller falls back to QCEC / numbers).
+    Never answers "not equivalent"."""
+    n = logical.num_qubits
+    try:
+        order, _ = _compact(comp, list(init_map), list(final_map))
+        if len(order) != n:
+            return None
+        from qiskit import qasm2
+        from ..rot.epsilon import check_texts
+        A, B, src, k = build_pair(logical, comp, init_map, final_map)
+        rep = check_texts(qasm2.dumps(_unroll(A)), qasm2.dumps(_unroll(B)), eps, budget, 64)
+    except Exception:
+        return None
+    if rep.get("status") == "PROVED":
+        return PROVED_EXACT
+    if rep.get("status") == "PROVED-WITHIN-EPS":
+        return PROVED_EPS
+    return None
+
+
 def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.0, numeric_fallback=True,
-                  max_numeric_qubits=24):
-    """-> (True | False | None, label).  See the module doc for the labels."""
+                  max_numeric_qubits=24, rigorous=True):
+    """-> (True | False | None, label).  See the module doc for the labels.  ``rigorous`` (HW3): first try :func:`rot_proof`
+    (labels ``proved-within-eps`` / ``proved-exact``); if it has no answer the QCEC / numeric path below is used as before."""
     n = logical.num_qubits
     init_map, final_map = list(init_map), list(final_map)
     if len(init_map) != n or len(final_map) != n or len(set(init_map)) != n or len(set(final_map)) != n:
         return False, "refuted"
     order, _ = _compact(comp, init_map, final_map)
     verdict = None
+    if rigorous and len(order) == n:
+        lab = rot_proof(logical, comp, init_map, final_map)
+        if lab is not None:
+            return True, lab
     if len(order) <= max_qubits:
         A, B, src, k = build_pair(logical, comp, init_map, final_map)
         try:
@@ -153,7 +190,8 @@ def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.
 
 
 def is_proof(label):
-    """True only for an exact proof label (proved-*).  No label of this module is one (FIX5)."""
+    """True only for a rigorous proof label (proved-*): ``proved-within-eps`` / ``proved-exact`` of :func:`rot_proof` (HW3).
+    The QCEC and numeric labels of this module are never proofs (FIX5)."""
     return label is not None and label.startswith("proved-")
 
 
