@@ -393,7 +393,7 @@ qoptct hw --backend fake_torino in.qasm -o out.qasm --report out.json
 ```python
 from qoptct.hw import compile_hw
 r = compile_hw(qc, "fake_torino")                    # fast mode (default); mode="deep" for the slow search
-r.verification                                        # checked-qcec | checked-numeric | unverified
+r.verification                                        # proved-within-eps | checked-qcec | checked-numeric | unverified
 r.circuit, r.init_map, r.final_map, r.metrics["twoq"], r.metrics["fid"], r.strategy, r.verified
 ```
 
@@ -426,11 +426,12 @@ output permutation* (ancilla qubits that carry no logical qubit must start and e
 
 | label (`HwResult.verification`) | meaning |
 |---|---|
+| `proved-within-eps` | **A proof** (HW3): the compiled circuit and the logical circuit followed by the swap network of the output permutation are compared as full unitaries by `qoptct.rot.epsilon` (the checker of `rot check`): operator-norm distance at most 1e-9 up to a global phase, by interval arithmetic, standard-reader discrepancy included. Up to 16 used qubits (routing ancillas allowed: the pairing of the unused qubits is found by simulation, a wrong guess can only make the proof fail). Often **no answer** (Toffoli / T-heavy arithmetic circuits, more than 16 qubits with ancillas); then the labels below are used |
 | `checked-qcec` | MQT QCEC (decision diagrams / ZX) says equivalent, up to a global phase, up to 12 used qubits; ECR/CZ/SX/RZ are first rewritten exactly to {u, cx, swap}, because QCEC does not know ECR. **Not a proof**: QCEC computes in floating point with a tolerance of about 1e-8 per angle; the audit AUD5 got "equivalent" for one extra `rz(1e-8)` (true distance 5e-9) and for 24000 nearly cancelling rotations (true distance 3.6e-8). In development versions (never released) this label was called `proved-qcec` |
 | `checked-numeric` | QCEC gave no answer or more than 12 used qubits: 4 random product states on the used qubits (up to 24, double precision), each must give 1 - \|<a\|b>\| <= 1e-12 (state distance about 1.4e-6; rounding gives about 1e-15 per circuit, so the margin is 1e3). A numerical check, **not** a proof: an error below about 1e-6 (an extra `rz(1e-6)` has infidelity 2.5e-13) is not seen |
 | `unverified` | nothing could be checked, **or QCEC said "not equivalent" while the numerical check passed** (the two checks disagree; seen on random circuits with 4000 gates): **no result is returned** (exit code 3), unless `--allow-unverified` (then the Qiskit result, exit 2) |
 
-A candidate that fails the check is dropped (`HwResult.refuted`). **No label of the hardware mode is an exact proof** (the exact provers do not read arbitrary angles): `--require-proof` accepts `proved-*` only, so for a hardware circuit it always ends with exit code 3. If you accept the tolerance of QCEC (about 1e-8 in operator norm, see the table), use the separate flag `--require-qcec` (`require_qcec=True`): it accepts `checked-qcec` and nothing weaker.
+A candidate that fails the check is dropped (`HwResult.refuted`). **Only `proved-within-eps` is a proof** (a rigorous bound of 1e-9, not exact equality); `checked-qcec` and `checked-numeric` are not. `--require-proof` accepts `proved-*` only and ends with exit code 3 when the rot prover has no answer for the circuit; `--no-rot-proof` (`rigorous=False`) skips the proof attempt. If you accept the tolerance of QCEC (about 1e-8 in operator norm, see the table), use the separate flag `--require-qcec` (`require_qcec=True`): it accepts `checked-qcec` and nothing weaker.
 
 **"Better" is a statement about a model, not about the real chip.** The fidelity is the product of gate, readout and idle (T1/T2)
 terms from one calibration snapshot of a fake backend (`qoptct.hw.metrics`); the real-chip check above measured only 0-5 % gain, and the
@@ -867,7 +868,7 @@ What qoptct does not do, or does worse than other tools. The first group matters
 * Not every result is proved. In the default `optimize` mode a result that passed only a numerical check is returned with the label
   `checked-numeric` (mostly above 10 qubits, when the exact prover and PyZX are out of time); use `--require-proof` to refuse it.
   Measurement-based results above the reach of the exact prover rely on sampled checks (the report's `final.check` / `final.proof` say which).
-* Hardware mode: **no** label is a proof (`checked-qcec`, `checked-numeric`); `--require-proof` therefore always fails there, use
+* Hardware mode: only `proved-within-eps` (rigorous bound 1e-9, when the rot prover can decide the circuit) is a proof; `checked-qcec` and `checked-numeric` are not, and `--require-proof` fails when no proof is found; use
   `--require-qcec` if you accept QCEC's tolerance of about 1e-8. All "better" statements in hardware mode are about a **model** of the chip
   (a calibration snapshot of a fake backend); the one real-chip experiment (4 small circuits, ibm_kingston) was a draw by its pre-set
   criterion, and the model's absolute fidelity numbers were too optimistic (see "Check on a real chip"). Nothing is ever submitted to IBM
