@@ -328,6 +328,16 @@ def prims_depth(n, prims, sched=False):
     return gate_depth(schedule(g) if sched else g)
 
 
+def prims_depth_acc(n, prims):
+    """Q2: the depth the writer will reach, as closely as it can be computed without proving: tree ladders, then (a) as is and
+    (b) native rx / ry / sx instead of h p h (`compress_1q`), each after commutation scheduling; the smallest.  Slower than
+    `prims_depth`; used to compare a few finished candidates, not inside the window search."""
+    from .opt import name_gates
+    from .qasm import prims_to_circ
+    g = name_gates(prims_to_circ(n, prims, 'p', None, None, None, 0, ladder='tree').gates)
+    return min(gate_depth(schedule(g)), gate_depth(schedule(compress_1q(g))))
+
+
 _NOSCHED = ('measure', 'reset', 'barrier', 'delay', 'if_else', 'while_loop', 'for_loop', 'switch_case')
 
 

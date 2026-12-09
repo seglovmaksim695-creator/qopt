@@ -287,10 +287,11 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
     from .fold import fold as _fold
     from .opt import cancel as _cancel
     from .paulisynth import pauli_optimize_rounds
-    from .depth import prims_depth
+    from .depth import prims_depth, prims_depth_acc
     INF = (float('inf'), float('inf'))
     cx_in = [None]
     depth_in = [None]
+    acc_in = [None]
     sub_obj = 'cx' if objective == 'auto' else objective       # `rot optimize` knows cx | depth | balanced
 
     def kf(n, p):                 # D1: candidate key (CX, depth) / (depth, CX) / (CX + depth, CX); never None
@@ -311,10 +312,13 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
 
         cx_in[0] = cx_cost(prims)
         depth_in[0] = prims_depth(n, prims)
+        acc_in[0] = prims_depth_acc(n, prims)
 
-        def key(p):
+        def key(p):                 # final choice among finished candidates: the accurate (writer-like) depth
             c = counts(p)
-            return kf(n, p) + (c['arbitrary'] + c['t_like'],)
+            k = (kf(n, p) if objective == 'cx' else
+                 objective_key(objective, cx_cost(p), prims_depth_acc(n, p), cx_in[0], acc_in[0]) or INF)
+            return k + (c['arbitrary'] + c['t_like'],)
         starts = [prims] if (fa and not fa['opt_start']) else [prims, optimize_prims(n, prims)]
         nin = sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
         try:
