@@ -424,7 +424,13 @@ def main(argv):
     o.add_argument('--objective', choices=['cx', 'depth', 'balanced'], default='cx',
                    help='cx (default): fewest CX, depth only where it costs no CX; depth: smallest depth, CX never above the '
                         'input; balanced: a change is accepted when the CX saved >= the depth added')
-    o.add_argument('--eps', default='1e-9', help='with --blocks: largest allowed total distance (default 1e-9)')
+    o.add_argument('--best', action='store_true',
+                   help='T1: the proved optimizer, then certified 2-qubit block re-synthesis and re-optimization repeated '
+                        'to a fixed point, single-qubit runs merged into one u gate, commutation scheduling; returned only '
+                        'if better than the plain result by (CX, depth); a changed result is PROVED-WITHIN-EPS (see '
+                        'qoptct.rot.best)')
+    o.add_argument('--no-merge1q', action='store_true', help='with --best: keep single-qubit runs as they are')
+    o.add_argument('--eps', default='1e-9', help='with --blocks / --best: largest allowed total distance (default 1e-9)')
     q = sp.add_parser('pauli', help='R7: Pauli-rotation resynthesis (new H / CX skeleton), proved by the exact '
                       'Pauli-frame normal form; falls back to rot optimize', description=pauli_text.__doc__)
     q.add_argument('input', help='OpenQASM 2 or 3 file')
@@ -455,7 +461,11 @@ def main(argv):
         print('error: cannot read %s: %s' % (a.input, e), file=sys.stderr)
         return EXIT_INPUT
     try:
-        if a.cmd == 'optimize' and a.blocks:
+        if a.cmd == 'optimize' and a.best:
+            from .best import optimize_best_text
+            out_text, rep = optimize_best_text(text, a.qasm, a.budget, a.eps, cx=not a.no_cx, objective=a.objective,
+                                               merge1q=not a.no_merge1q)
+        elif a.cmd == 'optimize' and a.blocks:
             from .blocks import optimize_blocks_text
             out_text, rep = optimize_blocks_text(text, a.qasm, a.budget, a.eps, cx=not a.no_cx, objective=a.objective)
         elif a.cmd == 'optimize':
