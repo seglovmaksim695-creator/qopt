@@ -144,94 +144,148 @@ def _disc(rep):
     return Fraction(d) if d is not None else Fraction(0)
 
 
-def optimize_best_text(text, version_out=None, budget=60.0, eps='1e-9', cx=True, objective='cx', merge1q=True,
-                       rounds=ROUNDS_BEST, reopt_gates=REOPT_GATES):
-    """-> (out_text or None, report).  None only when the plain optimizer could not prove anything AND no certified
-    rewrite applied (the caller writes the input)."""
-    from .cli import objective_key, optimize_text
+def _improve(base, total, budget, cx, objective, merge1q, rounds, reopt_gates):
+    """Certified rewrites of the (proved) text `base`.  -> (text, total bound Fraction, info).  Raises on any failure."""
+    from .cli import optimize_text
     from .depth import count_text, schedule_text
+    from .rigorous import fmt_up as fu
+    info = dict(rounds=[], merge1q=None, schedule=None, blocks=dict(blocks=0, replaced=0, cx_before=0, cx_after=0))
+    blk = info['blocks']
+    cur = base
+    cur_cx = count_text(base)[0]
+    for r in range(rounds):
+        b_text, b_bound, b_info = _certified_step(cur, _blocks_step(objective))
+        step = dict(round=r + 1, blocks=b_info)
+        info['rounds'].append(step)
+        if b_text is None:
+            break
+        for k in blk:
+            blk[k] += b_info.get(k, 0)
+        total += b_bound
+        cur = b_text
+        step['bound'] = fu(b_bound)
+        if reopt_gates and _ngates(cur) <= reopt_gates:
+            o_text, o_rep = optimize_text(cur, None, budget, False, cx=cx, objective=objective, layout=False, guard=False)
+            step['reopt'] = o_rep.get('status')
+            if o_text is not None:
+                o_cx, b_cx = count_text(o_text)[0], count_text(cur)[0]
+                step['reopt_cx'] = (b_cx, o_cx)
+                if o_cx <= b_cx:
+                    total += _disc(o_rep)
+                    cur = o_text
+        new_cx = count_text(cur)[0]
+        step['cx'] = new_cx
+        if new_cx >= cur_cx:
+            break
+        cur_cx = new_cx
+    if merge1q:
+        z_text, z_bound, z_info = _certified_step(cur, cz2cx_pass)
+        m_text, m_bound, m_info = _certified_step(z_text if z_text is not None else cur, merge1q_pass)
+        info['merge1q'] = m_info
+        if m_text is not None:
+            total += z_bound + m_bound
+            cur = m_text
+            info['merge1q'].update(bound=fu(m_bound), cz=z_info.get('cz', 0))
+    if cur is not base:
+        try:
+            st, sinfo = schedule_text(cur, not cur.lstrip().startswith('OPENQASM 2'))
+            info['schedule'] = sinfo
+            if st is not None:
+                cur = st
+        except Exception as e:
+            info['schedule'] = dict(why='%s: %s' % (type(e).__name__, str(e)[:200]))
+    return cur, total, info
+
+
+PAULI_GATES = 4000          # the Pauli-resynthesis base only for inputs with at most this many gates (structural)
+PAULI_WORK = 4000           # rot pauli --fast work budget (resynthesised rotations; reproducible)
+
+
+def _pick(cands):
+    """cands: [(cx, depth, tag, ...)].  CX first; a candidate with fewer CX but more depth than another one is taken
+    only if the CX saved >= the depth added (the D1 `balanced` rule), so a small CX gain never buys a large depth."""
+    best = min(cands, key=lambda c: (c[0], c[1]))
+    for c in sorted(cands, key=lambda c: (c[1], c[0])):
+        if c is best:
+            break
+        if best[1] - c[1] > c[0] - best[0]:     # depth added by `best` exceeds the CX it saves
+            best = c
+            break
+    return best
+
+
+def optimize_best_text(text, version_out=None, budget=60.0, eps='1e-9', cx=True, objective='cx', merge1q=True,
+                       rounds=ROUNDS_BEST, reopt_gates=REOPT_GATES, pauli=True):
+    """-> (out_text or None, report).  None only when the plain optimizer could not prove anything AND no certified
+    rewrite applied (the caller writes the input).  Bases: the `rot optimize` result (dev) and, for inputs with at most
+    PAULI_GATES gates, the `rot pauli --fast` result (exact Pauli-frame proof); each is improved by `_improve`; the
+    final choice is made by `_pick` and must be better than the dev result by (CX, depth), else the dev result."""
+    from .cli import objective_key, optimize_text, pauli_text
+    from .depth import count_text
     from .epsilon import to_fraction
     from .rigorous import fmt_up as fu
     d_text, rep = optimize_text(text, version_out, budget, False, cx=cx, objective=objective)
-    base = d_text if d_text is not None else text
-    info = dict(rounds=[], merge1q=None, schedule=None)
+    info = dict(candidates={})
     rep['best_stage'] = info
     if d_text is None and version_out is not None:
         info['why'] = 'plain optimizer not proved and another output version asked: input written'
         return d_text, rep
+    from .blocks import input_confirmed, input_discrepancy
+    if d_text is None and not input_confirmed(rep):
+        # HOLES T1-H1: certified stages speak about Qiskit's reading; without a confirmed reading of the input they could
+        # certify Qiskit's meaning of a file whose own meaning differs (custom `gate sxdg a { h a; }`)
+        info['why'] = 'the standard reading of the input is not confirmed: no certified stage'
+        return d_text, rep
+    base = d_text if d_text is not None else text
     try:
         cx_d, dep_d = count_text(base)
     except Exception as e:
         info['why'] = 'count failed: %s' % type(e).__name__
         return d_text, rep
-    total = _disc(rep) if d_text is not None else Fraction(0)
-    cur, cur_cx = base, cx_d
-    limit = to_fraction(eps)
-    blk = dict(blocks=0, replaced=0, cx_before=0, cx_after=0)
-    try:
-        for r in range(rounds):
-            b_text, b_bound, b_info = _certified_step(cur, _blocks_step(objective))
-            step = dict(round=r + 1, blocks=b_info)
-            info['rounds'].append(step)
-            if b_text is None:
-                break
-            for k in blk:
-                blk[k] += b_info.get(k, 0)
-            total += b_bound
-            cur = b_text
-            step['bound'] = fu(b_bound)
-            if reopt_gates and _ngates(cur) <= reopt_gates:
-                o_text, o_rep = optimize_text(cur, None, budget, False, cx=cx, objective=objective, layout=False, guard=False)
-                step['reopt'] = o_rep.get('status')
-                if o_text is not None:
-                    o_cx = count_text(o_text)[0]
-                    b_cx = count_text(cur)[0]
-                    step['reopt_cx'] = (b_cx, o_cx)
-                    if o_cx <= b_cx:
-                        total += _disc(o_rep)
-                        cur = o_text
-            new_cx = count_text(cur)[0]
-            step['cx'] = new_cx
-            if new_cx >= cur_cx:
-                cur_cx = new_cx
-                break
-            cur_cx = new_cx
-        if merge1q:
-            z_text, z_bound, z_info = _certified_step(cur, cz2cx_pass)
-            m_text, m_bound, m_info = _certified_step(z_text if z_text is not None else cur, merge1q_pass)
-            info['merge1q'] = m_info
-            if m_text is None and z_text is not None:      # cz rewritten but nothing to merge: keep the cz text
-                z_text = None
-            if m_text is not None:
-                total += z_bound + m_bound
-                cur = m_text
-                info['merge1q'].update(bound=fu(m_bound), cz=z_info.get('cz', 0))
-    except (CertError, Exception) as e:          # any failure: the dev result stands (exact)
-        info['why'] = '%s: %s' % (type(e).__name__, str(e)[:300])
-        return d_text, rep
-    if cur is base:
-        return d_text, rep
-    if total > limit:
-        info['why'] = 'bound %s exceeds eps %s' % (fu(total), eps)
-        return d_text, rep
-    try:
-        ver3 = not cur.lstrip().startswith('OPENQASM 2')
-        st, sinfo = schedule_text(cur, ver3)
-        info['schedule'] = sinfo
-        if st is not None:
-            cur = st
-    except Exception as e:
-        info['schedule'] = dict(why='%s: %s' % (type(e).__name__, str(e)[:200]))
-    cx_t, dep_t = count_text(cur)
     info['dev'] = (cx_d, dep_d)
-    info['best'] = (cx_t, dep_t)
+    limit = to_fraction(eps)
+    bases = [('opt', base, _disc(rep) if d_text is not None else Fraction(input_discrepancy(rep)), rep)]
+    if pauli and _ngates(text) <= PAULI_GATES:
+        try:
+            p_text, p_rep = pauli_text(text, version_out, budget, False, fast=dict(work=PAULI_WORK), objective=objective)
+            info['pauli'] = dict(stage=p_rep.get('stage'), status=p_rep.get('status'))
+            if p_text is not None and p_rep.get('stage') == 'pauli' and p_rep.get('status') == 'PROVED':
+                bases.append(('pauli', p_text, _disc(p_rep), p_rep))
+        except Exception as e:
+            info['pauli'] = dict(why='%s: %s' % (type(e).__name__, str(e)[:200]))
+    cands = [(cx_d, dep_d, 'dev', d_text, Fraction(0), None)]
+    for tag, b_text, t0, b_rep in bases:
+        try:
+            out, total, inf = _improve(b_text, t0, budget, cx, objective, merge1q, rounds, reopt_gates)
+            c = count_text(out)
+            inf['result'] = c
+            inf['bound'] = fu(total)
+            inf['changed'] = out is not b_text
+            info['candidates'][tag] = dict(inf)
+            inf['base_report'] = b_rep
+            if out is base or out == d_text:
+                continue
+            if total > limit:
+                inf['why'] = 'bound exceeds eps %s' % eps
+                continue
+            if c[0] > cx_d:
+                continue
+            cands.append((c[0], c[1], tag, out, total, inf))
+        except Exception as e:                   # any failure of a candidate: it is dropped
+            info['candidates'][tag] = dict(why='%s: %s' % (type(e).__name__, str(e)[:300]))
+    best = _pick(cands)
     kd = objective_key(objective, cx_d, dep_d, cx_d)
-    kt = objective_key(objective, cx_t, dep_t, cx_d)
-    if kt is None or not kt < kd or cx_t > cx_d:
+    kb = objective_key(objective, best[0], best[1], cx_d)
+    if best[2] == 'dev' or kb is None or not kb < kd or best[0] > cx_d:
         info['kept'] = 'dev'
         return d_text, rep
-    info['kept'] = 'best'
-    rep['blocks_stage'] = dict(ran=True, **blk)
-    rep.update(status='PROVED-WITHIN-EPS', verification='proved-within-eps', bound_upper=fu(total), eps=eps,
-               stage=str(rep.get('stage')) + '+best', up_to_global_phase=True)
-    return cur, rep
+    info['kept'] = best[2]
+    info['best'] = (best[0], best[1])
+    if not best[5]['changed']:
+        # an unchanged base (only the Pauli base can be chosen so): its own exact proof and report stand
+        best[5]['base_report'].update(best_stage=info, stage='best-' + best[2])
+        return best[3], best[5]['base_report']
+    rep['blocks_stage'] = dict(ran=True, **best[5]['blocks'])
+    rep.update(status='PROVED-WITHIN-EPS', verification='proved-within-eps', bound_upper=fu(best[4]), eps=eps,
+               stage='best-' + best[2], up_to_global_phase=True)
+    return best[3], rep
