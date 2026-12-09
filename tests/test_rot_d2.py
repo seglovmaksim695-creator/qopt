@@ -105,3 +105,16 @@ def test_schedule_text_still_schedules_real_gates():
     if st is not None:
         assert _same(_op(txt), _op(st))
         assert info['depth_after'] < info['depth_before']
+
+
+def test_blocks_not_hurt_by_input_guard():
+    """Stage A of --blocks must see the folded text, not the input returned by the input guard (regression: wstate_n3, dev gives 6 CX)."""
+    from pathlib import Path
+    from qoptct.rot.blocks import optimize_blocks_text
+    p = Path('/Users/max/qopt-next/bench/C_qasmbench/small_wstate_n3/orig.qasm')
+    if not p.exists():
+        pytest.skip('QASMBench file not available')
+    text = p.read_text()
+    out, rep = optimize_blocks_text(text, None, 60.0, objective='cx')
+    assert out is not None
+    assert count_text(out)[0] <= 6

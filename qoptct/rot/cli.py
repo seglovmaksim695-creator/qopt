@@ -207,10 +207,10 @@ def objective_key(objective, cx, depth, cx_in=None):
     return (cx, depth)
 
 
-def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True, objective='cx', layout=True):
+def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True, objective='cx', layout=True, guard=True):
     """`_optimize_core` plus the D2 input guard (a result deeper than the input without fewer CX is replaced by the input)."""
     out_text, rep = _optimize_core(text, version_out, budget, exact, cx, objective, layout)
-    if out_text is not None:
+    if out_text is not None and guard:
         from .depth import input_guard
         out_text, rep = input_guard(text, out_text, rep, objective, objective_key)
     return out_text, rep

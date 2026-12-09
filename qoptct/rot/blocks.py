@@ -189,7 +189,7 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
     from .cli import optimize_text
     from .epsilon import to_fraction
     from .rigorous import fmt_up as fu
-    mid_text, rep = optimize_text(text, version_out, budget, False, cx=cx, objective=objective, layout=False)
+    mid_text, rep = optimize_text(text, version_out, budget, False, cx=cx, objective=objective, layout=False, guard=False)
 
     def stand():
         # stage A stands: written again with the depth layout (proved directly by the prover; the blocks stage must see the
