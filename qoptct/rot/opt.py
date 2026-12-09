@@ -80,6 +80,64 @@ def cancel(prims):
         cur = res
 
 
+def _letters(p):
+    """wire -> Pauli letter of a primitive (T1): every term of the gate is I or that letter on the wire; None = the gate
+    commutes with nothing on that wire.  ph (diagonal) -> Z on its wires, x -> X, cx(a, b) -> Z on a, X on b."""
+    t = p[0]
+    if t == 'ph':
+        return {w: 'Z' for w in p[1]}
+    if t == 'x':
+        return {p[1]: 'X'}
+    if t == 'cx':
+        return {p[1]: 'Z', p[2]: 'X'}
+    if t == 'h':
+        return {p[1]: None}
+    if t == 'swap':
+        return {p[1]: None, p[2]: None}
+    if t == 'gph':
+        return {}
+    return None
+
+
+def cancel_comm(prims, window=64):
+    """T1: cancel a cx / x with an earlier identical gate when every gate in between that shares a wire with it commutes
+    with it (same Pauli letter on every shared wire; Z on the control, X on the target of a cx).  The search looks back
+    at most `window` gates that share a wire (deterministic).  Nothing here is trusted: the result is proved."""
+    cur = list(prims)
+    while True:
+        out = []
+        changed = False
+        for p in cur:
+            if p[0] in ('cx', 'x'):
+                lp = _letters(p)
+                j, seen = len(out) - 1, 0
+                hit = None
+                stop = max(-1, j - 16 * window)          # raw look-back cap: linear time on large circuits
+                while j > stop and seen < window:
+                    q = out[j]
+                    if q is not None:
+                        lq = _letters(q)
+                        if lq is None:
+                            break
+                        shared = set(lq) & set(lp)
+                        if shared:
+                            seen += 1
+                            if q == p:
+                                hit = j
+                                break
+                            if any(lq[w] is None or lq[w] != lp[w] for w in shared):
+                                break
+                    j -= 1
+                if hit is not None:
+                    out[hit] = None
+                    changed = True
+                    continue
+            out.append(p)
+        cur = [p for p in out if p is not None]
+        if not changed:
+            return cur
+
+
 def _block_terms(n, block):
     rows = [1 << q for q in range(n)]
     terms = {}
@@ -184,17 +242,29 @@ def cx_pass(n, prims, seed=0, tries=6, work=5e7, budget=300.0, min_gain=1):
     return out, info
 
 
-def optimize_prims(n, prims, cx=True, work=5e7):
-    """fold -> cancel -> CX pass -> cancel -> fold.  Never returns a result with more CX than `fold` alone."""
-    base = fold(n, prims)
-    cur = cancel(base)
+def _pipeline(n, base, cx, work, comm):
+    canc = (lambda p: fold(n, cancel_comm(cancel(p)))) if comm else cancel
+    cur = canc(base)
     if cx:
         new, _ = cx_pass(n, cur, work=work)
-        new = fold(n, cancel(new))
+        new = fold(n, canc(new))
         if cx_cost(new) <= cx_cost(cur):
             cur = new
     cur = fold(n, cur)
     return cur if cx_cost(cur) <= cx_cost(base) else base
+
+
+def optimize_prims(n, prims, cx=True, work=5e7, comm=True):
+    """fold -> cancel -> CX pass -> cancel -> fold.  Never returns a result with more CX than `fold` alone.
+    T1: a second run with the commutation-aware cancellation (cancel_comm) is kept only if it has STRICTLY fewer CX
+    (otherwise the result is exactly the one of the plain run)."""
+    base = fold(n, prims)
+    cur = _pipeline(n, base, cx, work, False)
+    if comm:
+        alt = _pipeline(n, base, cx, work, True)
+        if cx_cost(alt) < cx_cost(cur):
+            cur = alt
+    return cur
 
 
 def name_gates(gates):

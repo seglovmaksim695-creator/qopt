@@ -23,6 +23,20 @@ TOL_BLOCK = 1e-12          # per block: larger bound -> block not replaced
 SNAP = 5e-14
 
 
+def input_confirmed(rep):
+    """True when the report of `fold_text` / `optimize_text` says that the standard reader (Qiskit) and our reader agree on
+    the INPUT (rot.stdcheck); only then may a certified stage start from Qiskit's reading of the input text."""
+    sr = rep.get('standard_reader') or {}
+    return (sr.get('input') or {}).get('agree') is True
+
+
+def input_discrepancy(rep):
+    """Upper bound (float) of the reading difference our reader / Qiskit on the input (0 when exact or not reported)."""
+    from .epsilon import upper_float
+    d = ((rep.get('standard_reader') or {}).get('input') or {}).get('discrepancy')
+    return upper_float(d) if d else 0.0
+
+
 def read_text(text):
     from qiskit import qasm2, qasm3
     if text.lstrip().startswith('OPENQASM 2'):
@@ -202,6 +216,12 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
         r2['blocks_stage'] = rep['blocks_stage']
         return t2, r2
     rep['blocks_stage'] = dict(ran=False)
+    if mid_text is None and not input_confirmed(rep):
+        # T1 (HOLES T1-H1): the certificate speaks about the STANDARD reader's reading.  When that reading of the input is
+        # not confirmed by ours (e.g. a custom `gate sxdg a { h a; }` that Qiskit reads as its library SXdgGate), the
+        # certified text would be equal to Qiskit's reading, not to the file: nothing is replaced.
+        rep['blocks_stage'] = dict(ran=False, why='the standard reading of the input is not confirmed')
+        return stand()
     base_text = mid_text if mid_text is not None else text
     try:
         qc = read_text(base_text)
@@ -243,6 +263,8 @@ def optimize_blocks_text(text, version_out=None, budget=60.0, eps='1e-9', cx=Tru
     disc = rep.get('reader_discrepancy')
     if mid_text is not None:
         total += Fraction(disc) if disc is not None else Fraction(0)
+    else:                                         # T1: started from the input text: our / Qiskit reading difference counts
+        total += Fraction(input_discrepancy(rep))
     limit = to_fraction(eps)
     bs = rep['blocks_stage']
     bs.update(certified=True, total_upper=fu(total), eps=eps)
