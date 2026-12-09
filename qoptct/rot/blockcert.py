@@ -310,7 +310,110 @@ def distance_bound(A, B):
             tot += er * er + ei * ei
     c2 = cr * cr + ci * ci
     cabs_hi = sqrt_hi(c2)
-    return sqrt_hi(tot) + Fraction(ru, ONE) + cabs_hi * Fraction(rv, ONE) + abs(c2 - 1)
+    frob = sqrt_hi(tot) + Fraction(ru, ONE) + cabs_hi * Fraction(rv, ONE) + abs(c2 - 1)
+    # V22: the same statement with the OPERATOR norm of U0 - c V0 (rigorous, see op_norm_bound); never larger than frob
+    try:
+        op = _op_distance_bound(U, ru, V, rv)
+    except Exception:  # noqa: BLE001 -- any failure of the optional tighter bound: keep the Frobenius bound
+        op = None
+    return frob if op is None or op >= frob else op
+
+
+_QC = 110                        # the phase c is a pair of multiples of 2^-_QC
+
+
+def _phase_minimax(U, V):
+    """float choice of the phase e^{i phi} that (nearly) minimises ||U - e^{i phi} V||_op: the middle of the shortest arc
+    holding the eigenphases of U V^dagger.  Only a CHOICE (any phase gives a valid bound)."""
+    import numpy as np
+    Uf = np.array([[_mid_float(e) for e in row] for row in U])
+    Vf = np.array([[_mid_float(e) for e in row] for row in V])
+    ev = np.linalg.eigvals(Uf @ Vf.conj().T)
+    th = sorted(float(np.angle(x)) % (2 * math.pi) for x in ev)
+    gaps = [(th[(i + 1) % len(th)] - th[i]) % (2 * math.pi) for i in range(len(th))]
+    k = max(range(len(th)), key=lambda i: gaps[i])
+    if gaps[k] <= 0:
+        return 0.0
+    start = th[(k + 1) % len(th)]                       # the arc starts after the largest gap ...
+    span = 2 * math.pi - gaps[k]                        # ... and covers all eigenphases
+    return start + span / 2
+
+
+def _pd_int(M):
+    """True iff the real symmetric INTEGER matrix M is positive definite (all leading principal minors > 0, exact
+    fraction-free Bareiss elimination)."""
+    n = len(M)
+    A = [list(r) for r in M]
+    prev = 1
+    for k in range(n):
+        p = A[k][k]
+        if p <= 0:
+            return False
+        for i in range(k + 1, n):
+            Ai, Ak = A[i], A[k]
+            for j in range(k + 1, n):
+                Ai[j] = (Ai[j] * p - Ai[k] * Ak[j]) // prev          # exact division (Bareiss)
+        prev = p
+    return True
+
+
+def op_norm2_hi(D):
+    """D: square matrix of (re, im) INTEGERS.  -> integer mu with  mu >= lambda_max(D^dagger D) = ||D||_op^2  (same unit,
+    squared), or None.  The float eigenvalue only proposes mu; the proof is that mu I - D^dagger D is positive definite,
+    checked exactly on the real form [[A, -B], [B, A]] of the Hermitian matrix A + iB."""
+    import numpy as np
+    d = len(D)
+    H = [[None] * d for _ in range(d)]
+    for i in range(d):
+        for j in range(d):
+            re = im = 0
+            for k in range(d):
+                a, b = D[k][i], D[k][j]                      # conj(a) * b
+                re += a[0] * b[0] + a[1] * b[1]
+                im += a[0] * b[1] - a[1] * b[0]
+            H[i][j] = (re, im)
+    big = max(max(abs(H[i][j][0]), abs(H[i][j][1])) for i in range(d) for j in range(d))
+    if big == 0:
+        return 0
+    s = max(0, big.bit_length() - 60)
+    Hf = np.array([[complex(H[i][j][0] >> s, H[i][j][1] >> s) for j in range(d)] for i in range(d)])
+    lam = float(np.linalg.eigvalsh((Hf + Hf.conj().T) / 2)[-1])
+    lam = max(lam, 0.0)
+    for rel in (1e-9, 1e-6, 1e-3):
+        mu = (int(lam * (1 + rel)) + 2 + int(big >> s) // 10 ** 9) << s
+        M = [[0] * (2 * d) for _ in range(2 * d)]
+        for i in range(d):
+            for j in range(d):
+                a, b = H[i][j]
+                a = (mu if i == j else 0) - a
+                b = -b
+                M[i][j] = a
+                M[i + d][j + d] = a
+                M[i][j + d] = -b
+                M[i + d][j] = b
+        if _pd_int(M):
+            return mu
+    return None
+
+
+def _op_distance_bound(U, ru, V, rv):
+    """rigorous upper bound of min_phi ||U_true - e^{i phi} V_true||_op: ||U0 - c V0||_op (exact integers, op_norm2_hi)
+    + rU + |c| rV + | |c|^2 - 1 |  with c ~ e^{i phi_minimax} a pair of multiples of 2^-_QC.  None if not available."""
+    phi = _phase_minimax(U, V)
+    x, y = Fraction(math.cos(phi)), Fraction(math.sin(phi))
+    n2 = x * x + y * y
+    sq = sqrt_lo(n2, _QC)
+    cr, ci = down(x / sq, _QC), down(y / sq, _QC)
+    a, b = int(cr * (1 << _QC)), int(ci * (1 << _QC))   # exact: c = (a + i b) / 2^_QC
+    dim = len(U)
+    D = [[(U[i][j][0] * (1 << _QC) - (a * V[i][j][0] - b * V[i][j][1]),
+           U[i][j][1] * (1 << _QC) - (a * V[i][j][1] + b * V[i][j][0])) for j in range(dim)] for i in range(dim)]
+    mu = op_norm2_hi(D)                                  # unit 2^-(P + _QC), squared
+    if mu is None:
+        return None
+    c2 = cr * cr + ci * ci
+    return (sqrt_hi(Fraction(mu, 1 << (2 * (P + _QC)))) + Fraction(ru, ONE) + sqrt_hi(c2) * Fraction(rv, ONE)
+            + abs(c2 - 1))
 
 
 def block_bound(old, new, qubits):

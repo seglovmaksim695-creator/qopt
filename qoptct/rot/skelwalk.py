@@ -718,8 +718,28 @@ def refute_lower(n, gl_in, gl_out, lossy, budget=60.0, inputs=None):
             break
         lb = product_lower_bound(n, gl_in, gl_p, bits)
         if lb is not None and (best is None or lb > best[0]):
-            best = (lb, bits)
+            best = (lb, bits, (0, 0))
+    # V22 (qoptct.rot.lowerq): the same product inputs with projections instead of snaps, and on the middle part
+    # after cutting the common prefix / suffix of IN and IN'.  Only added: the best rigorous bound is kept.
+    if best is None or best[0] <= up:
+        from .lowerq import common_prefix_suffix, joint_lower
+        k0, k1 = common_prefix_suffix(gl_in, gl_p)
+        hs = [i for i in range(k0) if len(gl_in[i][1]) == 1 and gl_in[i][0] not in _DIAG1][-3:]
+        cuts = [(0, 0)] + [(i, 0) for i in reversed(hs)] + [(k0, 0), (0, k1), (k0, k1)]
+        seen = set()
+        for cut in cuts:
+            if cut in seen:
+                continue
+            seen.add(cut)
+            for bits in inputs:
+                if time.time() - t0 > 2 * budget:
+                    break
+                lb = joint_lower(n, gl_in, gl_p, bits, cut)
+                if lb is not None and (best is None or lb > best[0]):
+                    best = (lb, bits, cut)
+            if best is not None and best[0] > 2 * up:
+                break
     if best is None or best[0] <= up:
         return None
     return dict(lower=best[0] - up, input=''.join(map(str, best[1])), dropped=len(drop), d_in_inprime=best[0],
-                d_inprime_out=up)
+                d_inprime_out=up, cut=best[2])
