@@ -405,7 +405,7 @@ def count_text(text):
 
 def input_guard(text, out_text, rep, objective, cx_key):
     """D2: an optimizer result that is deeper than the input and has no fewer CX is worse than doing nothing.  Then the
-    INPUT text is returned (identity: equal by construction, nothing to prove).  `cx_key(objective, cx, depth, cx_in)`
+    INPUT text is returned (identity: equal by construction, nothing to prove).  `cx_key(objective, cx, depth, cx_in, depth_in)`
     is `cli.objective_key`.  -> (text, rep), possibly the unchanged pair.  Never applied when the output QASM version
     differs from the input's."""
     try:
@@ -413,8 +413,8 @@ def input_guard(text, out_text, rep, objective, cx_key):
             return out_text, rep
         cx_i, d_i = count_text(text)
         cx_o, d_o = count_text(out_text)
-        ki = cx_key(objective, cx_i, d_i, cx_i)
-        ko = cx_key(objective, cx_o, d_o, cx_i)
+        ki = cx_key(objective, cx_i, d_i, cx_i, d_i)
+        ko = cx_key(objective, cx_o, d_o, cx_i, d_i)
         rep['depth_guard'] = dict(input=(cx_i, d_i), output=(cx_o, d_o), kept='output')
         if ki is not None and (ko is None or ki < ko):
             rep['depth_guard']['kept'] = 'input'
