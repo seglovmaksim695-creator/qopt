@@ -205,6 +205,90 @@ def check_permutation(old, new, wires, kinds):
     return True
 
 
+class GateList(list):
+    """A gate list that carries the global-phase change its rewriting needs (`gph`, an Ang added to the circuit's)."""
+    gph = None
+
+
+_PH_CONST = {'z': (1, 1), 's': (1, 2), 'sdg': (-1, 2), 't': (1, 4), 'tdg': (-1, 4)}
+
+
+def _phase_angle(g):
+    """Angle (Ang) of a diagonal phase gate P(a) = diag(1, e^{ia}) given as p / u1 / z / s / sdg / t / tdg, else None."""
+    from fractions import Fraction
+    from .angle import Ang
+    if g[0] in ('p', 'u1') and len(g[2]) == 1:
+        return g[2][0]
+    if g[0] in _PH_CONST:
+        a, b = _PH_CONST[g[0]]
+        return Ang.pi(Fraction(a, b))
+    return None
+
+
+def compress_1q(gates):
+    """D2: native rotations instead of Hadamard sandwiches.  Exact identities (H P(a) H = e^{ia/2} RX(a); S RX S^dag = RY):
+        h P(a) h             -> rx(a)          global phase  + a/2
+        sdg h P(a) h s       -> ry(a)          global phase  + a/2     (time order: sdg first)
+        s h P(a) h sdg       -> ry(-a)         global phase  + a/2
+        h s h -> sx, h sdg h -> sxdg           global phase  0
+    on consecutive single-wire gates only.  -> GateList (same CX, fewer layers) with .gph.  Nothing here is trusted:
+    the written text is PROVED against the input as before."""
+    from fractions import Fraction
+    from .angle import Ang
+    gates = list(gates)
+    m = len(gates)
+    runs = {}                                  # wire -> current run (indices of consecutive 1-wire gates)
+    done = []
+    for i, g in enumerate(gates):
+        if len(g[1]) == 1 and g[0] in ('h', 'p', 'u1', 'z', 's', 'sdg', 't', 'tdg'):
+            runs.setdefault(g[1][0], []).append(i)
+        else:
+            for w in g[1]:
+                r = runs.pop(w, None)
+                if r:
+                    done.append(r)
+    done.extend(r for r in runs.values() if r)
+    repl = {}                                  # first index -> replacement gate
+    drop = set()
+    gph = Ang()
+    for run in done:
+        k = 0
+        while k < len(run):
+            seg = [gates[j] for j in run[k:k + 5]]
+            names = [g[0] for g in seg]
+            q = gates[run[k]][1]
+            if len(seg) == 5 and names[1] == 'h' and names[3] == 'h' and (names[0], names[4]) in (('sdg', 's'), ('s', 'sdg')) \
+                    and _phase_angle(seg[2]) is not None:
+                a = _phase_angle(seg[2])
+                sign = 1 if names[0] == 'sdg' else -1
+                repl[run[k]] = ('ry', q, (a if sign == 1 else -a,))
+                drop.update(run[k + 1:k + 5])
+                gph = gph + a.scale(Fraction(1, 2))
+                k += 5
+                continue
+            if len(seg) >= 3 and names[0] == 'h' and names[2] == 'h':
+                a = _phase_angle(seg[1])
+                if a is not None:
+                    if names[1] == 's':
+                        repl[run[k]] = ('sx', q, ())
+                    elif names[1] == 'sdg':
+                        repl[run[k]] = ('sxdg', q, ())
+                    else:
+                        repl[run[k]] = ('rx', q, (a,))
+                        gph = gph + a.scale(Fraction(1, 2))
+                    drop.update(run[k + 1:k + 3])
+                    k += 3
+                    continue
+            k += 1
+    out = GateList()
+    for i, g in enumerate(gates):
+        if i in drop:
+            continue
+        out.append(repl.get(i, g))
+    out.gph = gph
+    return out
+
+
 def writer_variants(n, prims, pg, c, named, depth_mode):
     """[(tag, gate list)] best first, the default writer (star ladders, input order) always last.  depth_mode None: only
     the default.  'free': tree ladders and / or commutation scheduling when they give a strictly smaller depth (CX is the
@@ -223,7 +307,13 @@ def writer_variants(n, prims, pg, c, named, depth_mode):
     if tree != base:
         cands.append(('tree', tree))
     for tag, g in list(cands):
-        cands.append((tag + '+sched', schedule(g)))
+        cr = compress_1q(g)                   # D2: native rx / ry / sx instead of h p h
+        if len(cr) < len(g):
+            cands.append((tag + '+rot', cr))
+    for tag, g in list(cands):
+        sg = GateList(schedule(g))
+        sg.gph = getattr(g, 'gph', None)
+        cands.append((tag + '+sched', sg))
     d = {t: gate_depth(g) for t, g in cands}
     best = sorted(cands, key=lambda tg: (d[tg[0]], tg[0] != 'default'))
     out = [tg for tg in best if tg[0] != 'default' and d[tg[0]] < d['default']][:2]
@@ -253,8 +343,9 @@ def schedule_text(base_text, ver3):
     while tail and data[tail - 1].operation.name in ('measure', 'barrier'):
         tail -= 1
     head_ins, tail_ins = data[:tail], data[tail:]
-    if any(i.operation.name in _NOSCHED or i.operation.name == 'global_phase' or getattr(i.operation, 'condition', None)
-           for i in head_ins):
+    from .qasm import _special_kind, std_name
+    if any(i.operation.name in _NOSCHED or i.operation.name == 'global_phase' or _special_kind(i.operation) is not None
+           or getattr(i.operation, 'condition', None) for i in head_ins):
         return None, dict(why='non-unitary instructions')
     if any(i.clbits for i in head_ins):
         return None, dict(why='classical bits in the gate part')
@@ -262,7 +353,10 @@ def schedule_text(base_text, ver3):
     keys = []
     for ins in head_ins:
         op = ins.operation
-        keys.append((op.name, tuple(idx[q] for q in ins.qubits), tuple(repr(p) for p in op.params)))
+        nm = std_name(op)                 # D2: EXACT Qiskit library class, never the name (FIX6 / AUD6 rule)
+        if nm is None:
+            return None, dict(why='gate %r is not exactly a standard library gate' % op.name)
+        keys.append((nm, tuple(idx[q] for q in ins.qubits), tuple(repr(p) for p in op.params)))
     d0 = gate_depth(keys)
     order = list(range(len(keys)))
     tmap = {}
@@ -292,7 +386,40 @@ def schedule_text(base_text, ver3):
                                    for i in bdata[len(new_keys):]] != \
             [(i.operation.name, tuple(idx[q] for q in i.qubits), tuple(qc.find_bit(c).index for c in i.clbits)) for i in tail_ins]:
         return None, dict(why='read-back check failed (tail)')
-    back = [(i.operation.name, tuple(idb[q] for q in i.qubits), tuple(repr(p) for p in i.operation.params)) for i in bdata[:len(new_keys)]]
+    if any(std_name(i.operation) is None for i in bdata[:len(new_keys)]):
+        return None, dict(why='read-back check failed (gate class)')
+    back = [(std_name(i.operation), tuple(idb[q] for q in i.qubits), tuple(repr(p) for p in i.operation.params)) for i in bdata[:len(new_keys)]]
     if len(back) != len(new_keys) or not check_permutation(keys, back, lambda k: k[1], lambda k: wire_types(k[0], len(k[1]))):
         return None, dict(why='read-back check failed')
     return txt, dict(depth_before=d0, depth_after=d1)
+
+
+def count_text(text):
+    """(CX, depth) of a QASM text in ONE basis: Qiskit transpile to ['cx', 'u'] at optimization_level 0 (swap = 3 CX, every
+    single-qubit gate = one layer).  Same counting for the input and the output."""
+    from qiskit import transpile
+    from .blocks import read_text
+    q = transpile(read_text(text), basis_gates=['cx', 'u'], optimization_level=0)
+    return q.count_ops().get('cx', 0), q.depth()
+
+
+def input_guard(text, out_text, rep, objective, cx_key):
+    """D2: an optimizer result that is deeper than the input and has no fewer CX is worse than doing nothing.  Then the
+    INPUT text is returned (identity: equal by construction, nothing to prove).  `cx_key(objective, cx, depth, cx_in)`
+    is `cli.objective_key`.  -> (text, rep), possibly the unchanged pair.  Never applied when the output QASM version
+    differs from the input's."""
+    try:
+        if rep.get('version_in') != rep.get('version_out'):
+            return out_text, rep
+        cx_i, d_i = count_text(text)
+        cx_o, d_o = count_text(out_text)
+        ki = cx_key(objective, cx_i, d_i, cx_i)
+        ko = cx_key(objective, cx_o, d_o, cx_i)
+        rep['depth_guard'] = dict(input=(cx_i, d_i), output=(cx_o, d_o), kept='output')
+        if ki is not None and (ko is None or ki < ko):
+            rep['depth_guard']['kept'] = 'input'
+            rep.update(status='PROVED', verification='identity-input-returned', stage='input-kept')
+            return text, rep
+    except Exception as e:                       # never let the guard break an optimization
+        rep['depth_guard'] = dict(error='%s: %s' % (type(e).__name__, str(e)[:200]))
+    return out_text, rep

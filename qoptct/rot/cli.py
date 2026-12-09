@@ -92,6 +92,8 @@ def fold_text(text, version_out=None, budget=60.0, exact=False, xform=None, name
                                for v in writer_variants(n, out, pg, c, named, depth_mode)]:
         oc = prims_to_circ(n, out, pg, c.params, None, c.measures, c.ncl)
         oc.gates = wgates
+        if getattr(wgates, 'gph', None) is not None:
+            oc.gphase = oc.gphase + wgates.gph            # D2: native-rotation rewriting changes the global phase
         wrec = {}
         out_text = dumps(oc, ver, exact=ex, wrec=wrec, allow_free_params=True)
         c2 = loads(out_text, snap=False, terminal_measure='keep')
@@ -206,6 +208,15 @@ def objective_key(objective, cx, depth, cx_in=None):
 
 
 def optimize_text(text, version_out=None, budget=60.0, exact=False, cx=True, objective='cx', layout=True):
+    """`_optimize_core` plus the D2 input guard (a result deeper than the input without fewer CX is replaced by the input)."""
+    out_text, rep = _optimize_core(text, version_out, budget, exact, cx, objective, layout)
+    if out_text is not None:
+        from .depth import input_guard
+        out_text, rep = input_guard(text, out_text, rep, objective, objective_key)
+    return out_text, rep
+
+
+def _optimize_core(text, version_out=None, budget=60.0, exact=False, cx=True, objective='cx', layout=True):
     """Optimizer with a ladder: full result (fold + cancel + CX pass), else fold only; each is PROVED against the input
     or dropped.  -> (out_text or None, report).  Report 'stage': full | fold-only | none.
     objective (D1): cx (default) = the result with the fewest CX (as before; the written layout is the shallowest of
@@ -257,6 +268,15 @@ FAST = dict(work=4000, max_window=700, ks=(None,), rounds=8, opt_start=False, wo
 
 
 def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0, fast=None, objective='cx'):
+    """`_pauli_core` plus the D2 input guard."""
+    out_text, rep = _pauli_core(text, version_out, budget, exact, pauli_budget, fast, objective)
+    if out_text is not None:
+        from .depth import input_guard
+        out_text, rep = input_guard(text, out_text, rep, objective, objective_key)
+    return out_text, rep
+
+
+def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0, fast=None, objective='cx'):
     """R7 ladder: Pauli-rotation resynthesis (qoptct.rot.paulisynth, new H / CX skeleton) PROVED by the exact
     Pauli-frame normal form; it is kept only if (CX, rotations) is lexicographically smaller than for the result of
     `rot optimize` (which is PROVED by its own ladder) -- otherwise the `rot optimize` result, else nothing.  Report 'stage':
