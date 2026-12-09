@@ -114,3 +114,16 @@ def test_redundant_circuit_is_not_called_optimal():
     qc.cx(1, 2)
     r = cxlower.lower_bound(qc)
     assert r['ok'] and r['all_to_all'] == 1 and not r['optimal_all'] and not r['optimal_line']
+
+
+def test_optimal_line_needs_native_neighbour_gates():
+    # AUD7 H1: SWAP counted as one gate, and non-adjacent CX, must not give optimal_line
+    from qiskit import QuantumCircuit
+    from qoptct.rot import cxlower as X
+    a = QuantumCircuit(2); a.swap(0, 1); a.cx(0, 1)
+    assert X.lower_bound(a)['optimal_line'] is False
+    b = QuantumCircuit(3); b.cx(0, 2); b.cx(0, 1)
+    r = X.lower_bound(b)
+    assert r['optimal_line'] is False and r['optimal_all'] is True
+    c = QuantumCircuit(3); c.cx(0, 1); c.cx(1, 2)
+    assert X.lower_bound(c)['optimal_line'] is True

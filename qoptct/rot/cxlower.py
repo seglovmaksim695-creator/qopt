@@ -192,8 +192,25 @@ def lower_bound(qc):
     res = dict(ok=True, n=n, components=comps, all_to_all=n - len(comps), cuts=cuts, line_cx=sum(cuts),
                line_any2q=sum((c + 1) // 2 for c in cuts), count_2q=c2)
     res['optimal_all'] = c2 == res['all_to_all']
-    res['optimal_line'] = c2 == res['line_cx']
+    # optimal_line compares with a bound on CX/CZ between NEIGHBOURS of the line 0-1-...-(n-1): the circuit itself must be
+    # written in exactly those gates (exact classes, no SWAP or other 2q gate, every 2q gate on adjacent wires) (AUD7 H1)
+    res['optimal_line'] = c2 == res['line_cx'] and _line_native(qc)
     return res
+
+
+def _line_native(qc):
+    from qiskit.circuit import Barrier, Measure
+    from qiskit.circuit.library import CXGate, CZGate
+    idx = {q: k for k, q in enumerate(qc.qubits)}
+    for ins in qc.data:
+        if len(ins.qubits) < 2 or _cls(ins.operation) in (Barrier, Measure):
+            continue
+        if len(ins.qubits) != 2 or _cls(ins.operation) not in (CXGate, CZGate):
+            return False
+        a, b = (idx[q] for q in ins.qubits)
+        if abs(a - b) != 1:
+            return False
+    return True
 
 
 def lower_bound_text(text):
