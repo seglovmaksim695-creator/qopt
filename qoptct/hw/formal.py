@@ -12,7 +12,7 @@ followed by a swap network that carries logical qubit i to the position of ``fin
 ``init_map`` are marked *ancillary* in both circuits, so QCEC compares the circuits on the subspace where they start in
 |0> and requires that the outputs agree there (ancillas are NOT garbage: they must return to |0>).
 
-HW3: when the compiled circuit uses exactly the n logical qubits (no routing ancilla), :func:`rot_proof` gives a RIGOROUS label first:
+HW3: :func:`rot_proof` gives a RIGOROUS label first (full-unitary comparison; routing ancillas supported up to ROT_MAX_K used qubits):
 ``proved-within-eps`` (qoptct.rot.epsilon: operator-norm distance <= 1e-9 up to a global phase, interval arithmetic) -- the only
 labels of this module that are proofs; all others below are not.
 
@@ -37,7 +37,7 @@ CHECKED_QCEC = "checked-qcec"
 PROVED_EPS = "proved-within-eps"   # HW3: rigorous bound from qoptct.rot.epsilon.check_texts (only without extra qubits)
 PROVED_EXACT = "proved-exact"
 ROT_EPS = "1e-9"
-ROT_BUDGET = 60.0
+ROT_BUDGET = 20.0       # seconds for the rigorous proof attempt; if it does not finish the QCEC / numeric path runs
 BASIS = ["u", "cx", "swap"]
 QCEC_SEED = 20261207   # fixed seed of the QCEC simulation checker (0 would mean: new random stimuli on every call)
 
@@ -47,8 +47,10 @@ def _unroll(circ):
     return transpile(circ, basis_gates=BASIS, optimization_level=0)
 
 
-def build_pair(logical, comp, init_map, final_map):
-    """-> (reference, compiled, data_positions, k): both on k compact qubits (see module doc)."""
+def build_pair(logical, comp, init_map, final_map, sigma=None):
+    """-> (reference, compiled, data_positions, k): both on k compact qubits (see module doc).  ``sigma`` (HW3, compact positions):
+    where the content of every non-logical start position ends; default: an arbitrary pairing (enough for QCEC, which treats those
+    positions as ancillas in |0>; a full-unitary comparison needs the true pairing, see :func:`ancilla_permutation`)."""
     n = logical.num_qubits
     init_map, final_map = list(init_map), list(final_map)
     order, idx = _compact(comp, init_map, final_map)
@@ -65,7 +67,11 @@ def build_pair(logical, comp, init_map, final_map):
     dst = [idx[p] for p in final_map]
     A.compose(logical, qubits=src, inplace=True)
     tgt = dict(zip(src, dst))
-    tgt.update(zip([p for p in range(k) if p not in src], [p for p in range(k) if p not in dst]))
+    rest_s = [p for p in range(k) if p not in src]
+    if sigma is not None:
+        tgt.update({p: sigma[p] for p in rest_s})
+    else:
+        tgt.update(zip(rest_s, [p for p in range(k) if p not in dst]))
     cur = list(range(k))          # cur[pos] = original position whose content sits at pos
     where = list(range(k))        # where[orig] = current position
     for o in range(k):
@@ -96,20 +102,74 @@ def qcec_equivalence(A, B, src, k, timeout=60.0, method="auto"):
     return str(r.equivalence).rsplit(".", 1)[-1]
 
 
+ROT_MAX_K = 16          # largest number of used qubits for the full-unitary route with routing ancillas
+
+
+def _apply(psi, mat, qs, k):
+    import numpy as np
+    t = psi.reshape((2,) * k)
+    if len(qs) == 1:
+        ax = k - 1 - qs[0]
+        t = np.moveaxis(np.tensordot(mat, t, axes=([1], [ax])), 0, ax)
+    else:
+        a, b = (k - 1 - qs[0]), (k - 1 - qs[1])      # matrix index: qs[0] is the low bit
+        m = mat.reshape(2, 2, 2, 2)                  # [out_b, out_a, in_b, in_a] with b = qs[1]
+        t = np.moveaxis(np.tensordot(m, t, axes=([2, 3], [b, a])), [0, 1], [b, a])
+    return t.reshape(-1)
+
+
+def ancilla_permutation(comp_compact, src, dst, k):
+    """Where does the content of every non-logical start position end?  Simulates the compact circuit on |e_p> (only position p in
+    |1>, the logical qubits in |0>) and reads the single position that holds the |1>.  -> {p: q} (a bijection from the positions outside
+    ``src`` onto the positions outside ``dst``) or None.  A GUESS used only to build the reference of the full-unitary proof; a wrong
+    guess can only make that proof fail, never succeed."""
+    import numpy as np
+    rest_s = [p for p in range(k) if p not in src]
+    mats = []
+    for ins in comp_compact.data:
+        op = ins.operation
+        qs = [comp_compact.find_bit(q).index for q in ins.qubits]
+        mats.append((np.asarray(op.to_matrix(), dtype=complex), qs))
+    sigma = {}
+    for p in rest_s:
+        psi = np.zeros(2 ** k, dtype=complex)
+        psi[1 << p] = 1.0
+        for m, qs in mats:
+            psi = _apply(psi, m, qs, k)
+        pr = np.abs(psi) ** 2
+        i = int(np.argmax(pr))
+        if pr[i] < 1 - 1e-6 or bin(i).count("1") != 1:
+            return None
+        sigma[p] = i.bit_length() - 1
+    if sorted(sigma.values()) != sorted(p for p in range(k) if p not in dst):
+        return None
+    return sigma
+
+
 def rot_proof(logical, comp, init_map, final_map, eps=ROT_EPS, budget=ROT_BUDGET):
-    """HW3: rigorous end-to-end check by qoptct.rot.epsilon.check_texts.  Only when the compiled circuit uses exactly the n qubits of
-    the logical circuit (no routing ancillas: the circuits are then compared as full unitaries, the swap network of the output
-    permutation is appended to the logical side).  -> ``proved-exact`` | ``proved-within-eps`` (operator distance <= eps up to a
-    global phase, interval arithmetic, standard-reader discrepancy included) | None (no proof: caller falls back to QCEC / numbers).
-    Never answers "not equivalent"."""
+    """HW3: rigorous end-to-end check by qoptct.rot.epsilon.check_texts, as FULL unitaries on the k used qubits:
+    [logical on the start positions, then a swap network that carries logical qubit i to its final position and every other start
+    position to the position where the compiled circuit puts its content] against [compiled].  Equality of the full unitaries
+    (up to a global phase, operator distance <= eps by interval arithmetic, standard-reader discrepancy included) implies the claim of
+    this module for ancillas in |0>.  Routing through unused qubits (k > n) is supported up to ``ROT_MAX_K`` used qubits: the pairing of the
+    other positions is found by simulation (a guess; a wrong guess only leads to no proof).  -> ``proved-exact`` | ``proved-within-eps``
+    | None (no proof: the caller falls back to QCEC / numbers).  Never answers "not equivalent"."""
     n = logical.num_qubits
     try:
         order, _ = _compact(comp, list(init_map), list(final_map))
-        if len(order) != n:
+        k = len(order)
+        if k < n or k > ROT_MAX_K and k != n:
             return None
         from qiskit import qasm2
         from ..rot.epsilon import check_texts
-        A, B, src, k = build_pair(logical, comp, init_map, final_map)
+        sigma = None
+        if k > n:
+            _, B0, src0, _ = build_pair(logical, comp, init_map, final_map)
+            dst0 = [order.index(p) for p in final_map]
+            sigma = ancilla_permutation(B0, src0, dst0, k)
+            if sigma is None:
+                return None
+        A, B, src, k = build_pair(logical, comp, init_map, final_map, sigma=sigma)
         rep = check_texts(qasm2.dumps(_unroll(A)), qasm2.dumps(_unroll(B)), eps, budget, 64)
     except Exception:
         return None
@@ -130,7 +190,7 @@ def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.
         return False, "refuted"
     order, _ = _compact(comp, init_map, final_map)
     verdict = None
-    if rigorous and len(order) == n:
+    if rigorous and len(order) <= max(n, ROT_MAX_K):
         lab = rot_proof(logical, comp, init_map, final_map)
         if lab is not None:
             return True, lab

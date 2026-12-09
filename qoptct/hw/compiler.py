@@ -151,6 +151,28 @@ def qopt_logical(qc, seconds=60.0, cxpass=False, fast_sec=None):
     return out, (p.last or {})
 
 
+def best_logical(qc, budget=60.0, eps="1e-9"):
+    """T1 `rot optimize --best` on the logical circuit (proved optimizer + certified 2-qubit block resynthesis to a fixed point +
+    merged single-qubit runs + commutation scheduling) -> equivalent logical circuit, or None when ``qoptct.rot.best`` is not part of
+    this build (it comes with branch t1), the circuit cannot be written as OpenQASM 2, or nothing proved is better.  The result
+    enters ``compile_hw`` as an alternative logical circuit and is verified end to end against ``qc`` like everything else."""
+    try:
+        from ..rot.best import optimize_best_text
+        from ..rot.blocks import read_text
+        from qiskit import qasm2
+        text = qasm2.dumps(qc)
+        out_text, rep = optimize_best_text(text, None, budget, eps)
+    except Exception:
+        return None
+    if out_text is None or rep.get("status") not in ("PROVED", "PROVED-WITHIN-EPS") or out_text == text:
+        return None
+    try:
+        alt = read_text(out_text)
+    except Exception:
+        return None
+    return alt if alt.num_qubits == qc.num_qubits else None
+
+
 def finish(circ, dev):
     """Routed circuit with SWAPs (physical qubits) -> native gates: block consolidation, exact two-qubit synthesis,
     translation and Qiskit's level-3 optimization loop.  The qubit mapping is not changed."""
@@ -471,7 +493,7 @@ class HwUnverified(ValueError):
 def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fid", strategies=None, verify=True,
                max_verify_qubits=24, qopt=True, qopt_seconds=None, alternatives=(), log=None, mode="fast",
                require_proof=False, formal_qubits=12, allow_unverified=False, verify_all=False, require_qcec=False,
-               rebuild=True):
+               rebuild=True, use_best=False):
     """Compile the unitary circuit ``qc`` for ``backend`` (name, backend object or :class:`Device`).
 
     mode: ``"fast"`` (default) -- a reproducible work budget (Qiskit O3 for 3 seeds, router search of about
@@ -479,6 +501,7 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
     about 10 s per circuit on an idle machine; the same input gives the same circuit unless an emergency wall-clock cap
     fires, see ``HwResult.reproducible``); ``"deep"`` -- the old wall-clock budgets (``seconds`` 20 per variant,
     ``qopt_seconds`` 60, seeds (0,)).  Explicit ``seconds`` / ``trials`` / ``qopt_seconds`` / ``seeds`` always win.
+    use_best (HW3, needs ``qoptct.rot.best`` of branch t1): add T1's ``--best`` result of the logical circuit as an alternative.
     rebuild (HW3): also try qoptct's proved text optimizer on the routed circuit and on the native circuit (candidates named
     ``...+blk``; each is verified end to end like all others).
     strategies: subset of ("qiskit", "qopt+qiskit", "hw", "qopt+hw"); default all (the qopt variants only when the
@@ -530,6 +553,15 @@ def compile_hw(qc, backend, seeds=None, seconds=None, trials=None, objective="fi
                 say(f"qopt logical: {info.get('skipped', 'no change')}")
         except Exception as e:  # never break a compilation because of the optional logical step
             say(f"qopt logical failed: {type(e).__name__}: {e}")
+    if use_best and strategies & {"qopt+qiskit", "qopt+hw"}:
+        t0 = time.time()
+        b = best_logical(qc, qopt_seconds)
+        if b is not None:
+            alts.append(b)
+            say(f"best logical (T1): 2q {sum(1 for i in qc.data if i.operation.num_qubits == 2)} -> "
+                f"{sum(1 for i in b.data if i.operation.num_qubits == 2)} ({time.time() - t0:.1f} s)")
+        else:
+            say("best logical (T1): not available / no improvement")
     s0 = seeds[0] if seeds else 0
     lay = []
     if "qiskit" in strategies:

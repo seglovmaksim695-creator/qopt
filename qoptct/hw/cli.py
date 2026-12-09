@@ -59,9 +59,9 @@ def main_hw(argv=None):
     p.add_argument("--seconds", type=float, default=None, help="wall-clock search time of the router per logical variant "
                    "(overrides the work budget of the fast mode)")
     p.add_argument("--qopt-seconds", type=float, default=None, help="wall-clock time for the logical CX/T optimization (overrides the fast budget)")
-    p.add_argument("--require-proof", action="store_true", help="accept only a result with an EXACT proof (label proved-*). "
-                   "Hardware circuits have arbitrary angles, which the exact provers do not read, so this always ends with exit 3 for "
-                   "them; QCEC (label checked-qcec) is not an exact proof")
+    p.add_argument("--require-proof", action="store_true", help="accept only a result with a RIGOROUS proof (label proved-within-eps: "
+                   "operator distance <= 1e-9 by interval arithmetic, qoptct.rot.epsilon, up to 16 used qubits; or proved-exact). Circuits the rot "
+                   "prover cannot decide (for example Toffoli / T-heavy arithmetic) end with exit 3; QCEC (checked-qcec) is not a proof")
     p.add_argument("--require-qcec", action="store_true", help="accept only a result that QCEC found equivalent (label "
                    "checked-qcec, up to --formal-qubits used qubits).  QCEC computes in floating point with a tolerance of about "
                    "1e-8: it can call circuits equivalent that differ by up to ~4e-8 in operator norm.  Otherwise exit 3")
@@ -71,6 +71,8 @@ def main_hw(argv=None):
     p.add_argument("--objective", choices=["fid", "twoq", "depth", "balanced"], default="fid",
                    help="fid: expected fidelity from calibration (default); twoq: two-qubit gates; depth: two-qubit depth; "
                    "balanced: two-qubit gates + two-qubit depth")
+    p.add_argument("--best", action="store_true", help="also use `rot optimize --best` (branch t1) on the logical circuit as an "
+                   "alternative (ignored when this build has no qoptct.rot.best)")
     p.add_argument("--no-rebuild", action="store_true", help="skip the rebuild of routed / native circuits by the qoptct text "
                    "optimizer (candidates named ...+blk)")
     p.add_argument("--strategies", default="qiskit,qopt+qiskit,hw,qopt+hw", help="comma-separated subset")
@@ -108,7 +110,7 @@ def main_hw(argv=None):
                        strategies=a.strategies.split(","), verify=not a.no_verify, qopt=not a.no_qopt,
                        qopt_seconds=a.qopt_seconds if a.qopt_seconds is not None else (60.0 if a.deep else None),
                        max_verify_qubits=a.max_verify_qubits, mode="deep" if a.deep else "fast",
-                       require_proof=a.require_proof, require_qcec=a.require_qcec, formal_qubits=a.formal_qubits, allow_unverified=a.allow_unverified, rebuild=not a.no_rebuild,
+                       require_proof=a.require_proof, require_qcec=a.require_qcec, formal_qubits=a.formal_qubits, allow_unverified=a.allow_unverified, rebuild=not a.no_rebuild, use_best=a.best,
                        log=lambda s: print(s, file=sys.stderr))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)

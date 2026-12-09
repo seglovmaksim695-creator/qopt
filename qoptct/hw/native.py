@@ -30,6 +30,14 @@ ROT_OBJECTIVE = {"fid": "cx", "twoq": "cx", "depth": "depth", "balanced": "balan
 TEXT_BASIS = ["cx", "cz", "rz", "sx", "x"]
 
 
+def _note_wall(elapsed, budget, what):
+    """The text optimizer works with a wall-clock budget per proof; a call that used (nearly) all of it may have been cut short, so the
+    run is no longer guaranteed to be reproducible: recorded in compiler.WALL_HITS (-> HwResult.reproducible False)."""
+    if elapsed >= 0.98 * budget:
+        from .compiler import WALL_HITS
+        WALL_HITS.append(what)
+
+
 def _compact_circuit(circ, init_map, final_map):
     order, idx = _compact(circ, list(init_map), list(final_map))
     k = len(order)
@@ -88,7 +96,9 @@ def rebuild_native(circ, dev, init_map, final_map, objective="fid", budget=20.0,
             if comp.num_nonlocal_gates() == 0:
                 break
             text = to_text(comp)
+            t_rot = time.time()
             out_text, rep = optimize_blocks_text(text, None, budget, eps, cx=True, objective=ROT_OBJECTIVE[objective])
+            _note_wall(time.time() - t_rot, budget, "native")
         except Exception as e:  # never break a compilation because of the optional rebuild
             info["status"] = "error: %s: %s" % (type(e).__name__, str(e)[:160])
             break
@@ -137,7 +147,9 @@ def rebuild_routed(raw, dev, init_map, final_map, objective="fid", budget=20.0, 
             return None, info
         tc = transpile(comp, basis_gates=TEXT_BASIS + ["swap"], optimization_level=0)
         text = qasm2.dumps(tc)
+        t_rot = time.time()
         out_text, rep = optimize_blocks_text(text, None, budget, eps, cx=True, objective=ROT_OBJECTIVE[objective])
+        _note_wall(time.time() - t_rot, budget, "routed-rebuild")
         if out_text is None or out_text == text:
             return None, info
         new = from_text(out_text, order, raw.num_qubits)
