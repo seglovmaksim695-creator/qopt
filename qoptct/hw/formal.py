@@ -120,7 +120,7 @@ def _apply(psi, mat, qs, k):
 
 def ancilla_permutation(comp_compact, src, dst, k):
     """Where does the content of every non-logical start position end?  Simulates the compact circuit on |e_p> (only position p in
-    |1>, the logical qubits in |0>) and reads the single position that holds the |1>.  -> {p: q} (a bijection from the positions outside
+    |1>, the logical qubits in |0>) and reads the single non-logical position whose marginal is |1>.  -> {p: q} (a bijection from the positions outside
     ``src`` onto the positions outside ``dst``) or None.  A GUESS used only to build the reference of the full-unitary proof; a wrong
     guess can only make that proof fail, never succeed."""
     import numpy as np
@@ -136,11 +136,19 @@ def ancilla_permutation(comp_compact, src, dst, k):
         psi[1 << p] = 1.0
         for m, qs in mats:
             psi = _apply(psi, m, qs, k)
-        pr = np.abs(psi) ** 2
-        i = int(np.argmax(pr))
-        if pr[i] < 1 - 1e-6 or bin(i).count("1") != 1:
+        pr = (np.abs(psi) ** 2).reshape((2,) * k)
+        free = [q for q in range(k) if q not in dst]
+        one = []
+        for q in free:       # marginal probability of |1> at position q (the logical qubits are in superpositions, so no basis state)
+            ax = k - 1 - q
+            m1 = float(np.take(pr, 1, axis=ax).sum())
+            if m1 > 1 - 1e-6:
+                one.append(q)
+            elif m1 > 1e-6:
+                return None
+        if len(one) != 1:
             return None
-        sigma[p] = i.bit_length() - 1
+        sigma[p] = one[0]
     if sorted(sigma.values()) != sorted(p for p in range(k) if p not in dst):
         return None
     return sigma

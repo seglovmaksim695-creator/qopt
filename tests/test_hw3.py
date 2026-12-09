@@ -50,13 +50,13 @@ def test_rot_proof_rejects_damage():
     assert F.rot_proof(qc, tc, wl, fin) is None
 
 
-def test_rot_proof_not_used_with_ancilla_and_flag_off():
+def test_rot_proof_with_routing_ancilla_and_flag_off():
     qc = _logical()
     tc, init, fin = _routed(qc, ["cz", "rz", "sx", "x"], 5, layout=[0, 2, 4])
     used = set(init) | set(fin) | {tc.find_bit(x).index for i in tc.data for x in i.qubits}
+    assert F.rot_proof(qc, tc, init, fin) in ("proved-within-eps", "proved-exact", None)   # with extra qubits: full-unitary route or no answer
     if len(used) != 3:
-        assert F.rot_proof(qc, tc, init, fin) is None           # extra qubits: no rigorous label, the QCEC path answers
-        assert F.verify_formal(qc, tc, init, fin) == (True, "checked-qcec")
+        assert F.verify_formal(qc, tc, init, fin, rigorous=False) == (True, "checked-qcec")
     tc3, i3, f3 = _routed(qc, ["cz", "rz", "sx", "x"], 3)
     assert F.verify_formal(qc, tc3, i3, f3, rigorous=False) == (True, "checked-qcec")
 
@@ -92,13 +92,18 @@ def test_native_rebuild_improves_and_is_valid():
     assert ok is True and label in ("proved-within-eps", "proved-exact", "checked-qcec")
 
 
-def test_native_rebuild_returns_none_when_nothing_better():
+def test_native_rebuild_result_is_valid_strictly_better_or_none():
     dev = Device("line:3")
     qc = QuantumCircuit(2); qc.h(0); qc.cx(0, 1)
     tc = transpile(qc, dev.backend, optimization_level=3, initial_layout=[0, 1], seed_transpiler=1)
     init, fin = maps_from_transpiled(tc, 2)
     new, info = rebuild_native(tc, dev, init, fin, "fid")
-    assert new is None and info["status"] in ("no-change", "not-better")
+    if new is None:
+        assert info["status"] in ("no-change", "not-better")
+        return
+    m0, m1 = analyze(tc, dev, fin), analyze(new, dev, fin)
+    assert valid_for(new, dev) and (m1["fid"], -m1["twoq"]) > (m0["fid"], -m0["twoq"])
+    assert F.verify_formal(qc, new, init, fin)[0] is True
 
 
 def test_rebuild_routed_keeps_semantics():
