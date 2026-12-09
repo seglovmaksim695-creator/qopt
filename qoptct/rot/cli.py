@@ -292,6 +292,13 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
     cx_in = [None]
     depth_in = [None]
     acc_in = [None]
+    d_text = [None]
+    if objective == 'auto':          # the bar is the depth of the INPUT TEXT (what the user has), not of the best rewriting of it
+        from .depth import count_text
+        try:
+            d_text[0] = count_text(text)[1] - (1 if 'measure' in text else 0)
+        except Exception:
+            pass
     sub_obj = 'cx' if objective == 'auto' else objective       # `rot optimize` knows cx | depth | balanced
 
     def kf(n, p):                 # D1: candidate key (CX, depth) / (depth, CX) / (CX + depth, CX); never None
@@ -313,6 +320,8 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
         cx_in[0] = cx_cost(prims)
         depth_in[0] = prims_depth(n, prims)
         acc_in[0] = prims_depth_acc(n, prims)
+        if d_text[0] is not None:
+            acc_in[0] = max(acc_in[0], d_text[0])
 
         def key(p):                 # final choice among finished candidates: the accurate (writer-like) depth
             c = counts(p)
