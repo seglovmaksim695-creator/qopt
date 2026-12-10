@@ -134,20 +134,26 @@ def _label(n, P):
     return ''.join(lab), qs
 
 
-def frame_tableau(F):
-    """Frame of C (map P -> C^dag P C) -> qiskit Clifford of C.  Qiskit's tableau of an operator G holds G P G^dag
+def _frame_tableau_dag(F):
+    """Frame of C (map P -> C^dag P C) -> qiskit Clifford of C^dag.  Qiskit's tableau of an operator G holds G P G^dag
     (rows: images of X_q, then of Z_q; a row is a sign times a tensor product of I, X, Y, Z); for G = C^dag that is
     exactly the frame.  Our Hermitian (x, z, e) = sign * i^|x&z| X^x Z^z = sign * (tensor of I, X, Y, Z)."""
     import numpy as np
     from qiskit.quantum_info import Clifford
     n = F.n
+    nb = (n + 7) // 8
     tab = np.zeros((2 * n, 2 * n + 1), dtype=bool)
     for r, P in enumerate(list(F.X) + list(F.Z)):
-        for q in range(n):
-            tab[r, q] = bool((P[0] >> q) & 1)
-            tab[r, n + q] = bool((P[1] >> q) & 1)
+        # S7: the bits of the two masks are unpacked by numpy (same table as the former bit-by-bit loop)
+        tab[r, :n] = np.unpackbits(np.frombuffer(P[0].to_bytes(nb, 'little'), dtype=np.uint8), bitorder='little')[:n]
+        tab[r, n:2 * n] = np.unpackbits(np.frombuffer(P[1].to_bytes(nb, 'little'), dtype=np.uint8), bitorder='little')[:n]
         tab[r, 2 * n] = sign_of(P) < 0
-    return Clifford(tab, validate=True).adjoint()
+    return Clifford(tab, validate=True)
+
+
+def frame_tableau(F):
+    """Frame of C (map P -> C^dag P C) -> qiskit Clifford of C (see _frame_tableau_dag)."""
+    return _frame_tableau_dag(F).adjoint()
 
 
 _PM = []
@@ -162,19 +168,63 @@ def _clifford_pm():
     return _PM[0]
 
 
+_CLIFF = {}
+
+
 def _clifford_circuit(cl, methods=('greedy', 'ag', 'layers')):
+    """Memoised `_clifford_circuit_raw` (S7): the synthesis is a deterministic function of the tableau, and the same
+    Clifford (very often a trivial one) is asked for again and again by the window search -- about 3/4 of the calls
+    on qaoa_10.  The key is the whole tableau (bits and signs); the stored circuit is never modified by the callers."""
+    key = (cl.num_qubits, cl.tableau.tobytes(), tuple(methods))
+    qc = _CLIFF.get(key)
+    if qc is None:
+        if len(_CLIFF) >= 20000:
+            _CLIFF.clear()
+        qc = _CLIFF[key] = _clifford_circuit_raw(cl, methods)
+    return qc
+
+
+def _clifford_circuit_raw(cl, methods=('greedy', 'ag', 'layers')):
     """Clifford -> circuit with the fewest CX among several Qiskit syntheses (gates h s sdg x y z sx sxdg cx cz swap)."""
     from qiskit import transpile
     from qiskit.synthesis import synth_clifford_ag, synth_clifford_greedy, synth_clifford_layers
     fn = dict(greedy=synth_clifford_greedy, ag=synth_clifford_ag, layers=synth_clifford_layers)
     best = None
+    lb = _cx_lower(cl)
     for m in methods:
         qc = fn[m](cl)
         qc = _clifford_pm().run(qc)
         c = qc.count_ops().get('cx', 0)
         if best is None or c < best[0]:
             best = (c, qc)
+        if best[0] <= lb:          # S7: no later method can have strictly fewer CX, so the answer is already final
+            break
     return best[1]
+
+
+def _cx_lower(cl):
+    """A lower bound for the number of CX of ANY circuit over (one-qubit gates, cx) of the Clifford.  Join q and j when
+    the image of X_q or Z_q touches qubit j (j != q).  In a circuit the image of a generator of q stays inside the set of
+    qubits connected to q by its two-qubit gates, so every class of s joined qubits lies inside one connected piece of the
+    circuit, and a connected piece on t qubits has at least t - 1 two-qubit gates:  #CX >= sum over classes (s - 1)."""
+    import numpy as np
+    n = cl.num_qubits
+    t = cl.tableau
+    a = t[:n, :n] | t[:n, n:2 * n] | t[n:, :n] | t[n:, n:2 * n]      # a[q, j]: the image of X_q or of Z_q touches qubit j
+    par = list(range(n))
+
+    def find(v):
+        while par[v] != v:
+            par[v] = par[par[v]]
+            v = par[v]
+        return v
+    lb = 0
+    for q, j in zip(*np.nonzero(a)):
+        rq, rj = find(int(q)), find(int(j))
+        if rq != rj:
+            par[rq] = rj
+            lb += 1                     # each union lowers the number of classes by one: total = n - #classes
+    return lb
 
 
 def _gates_to_prims(qc, exact=None):
@@ -196,8 +246,118 @@ def _gates_to_prims(qc, exact=None):
     return out
 
 
+_RES = {}
+_POST = {}
+
+
 def resynth(n, prims, optimize_count=True, order='time', split=True, free_order=False):
-    """-> prims of D V (see module doc).  order: 'time' (rotations as the normal form lists them) or 'lex' (the
+    """Memoised `_resynth` (S7): the search asks for the same window with the same variant under several keys, starts
+    and rounds (a third of the calls on qaoa_10); the synthesis is deterministic, so the stored answer (or the stored
+    failure) is the answer.  A copy is returned.  Raises SynthFailed."""
+    key = (n, tuple(prims), optimize_count, order, split, free_order)
+    r = _RES.get(key)
+    if r is None:
+        if len(_RES) >= 20000:
+            _RES.clear()
+        try:
+            r = (True, _resynth(n, prims, optimize_count, order, split, free_order))
+        except SynthFailed as e:
+            r = (False, e.args)
+        _RES[key] = r
+    if not r[0]:
+        raise SynthFailed(*r[1])
+    return list(r[1])
+
+
+LOCAL = True            # tests switch it off to compare with the whole-register synthesis
+
+
+def _support(prims):
+    """Sorted list of the wires touched by the primitives."""
+    ws = set()
+    for p in prims:
+        t = p[0]
+        if t in ('h', 'x'):
+            ws.add(p[1])
+        elif t in ('cx', 'swap'):
+            ws.add(p[1])
+            ws.add(p[2])
+        elif t == 'ph':
+            ws.update(p[1])
+        elif t != 'gph':
+            raise ValueError(t)
+    return sorted(ws)
+
+
+def _relabel(prims, f):
+    """The same primitives with wire w renamed f[w] (f: dict or list)."""
+    out = []
+    for p in prims:
+        t = p[0]
+        if t in ('h', 'x'):
+            out.append((t, f[p[1]]))
+        elif t in ('cx', 'swap'):
+            out.append((t, f[p[1]], f[p[2]]))
+        elif t == 'ph':
+            out.append((t, tuple(f[w] for w in p[1]), p[2]))
+        else:
+            out.append(p)
+    return out
+
+
+def _resynth(n, prims, optimize_count=True, order='time', split=True, free_order=False):
+    """-> prims of D V (see module doc).  Raises SynthFailed.
+    S7: a window that touches m < n wires gets its normal form, its Rustiq network V and the table of D as an m-qubit
+    circuit (wires renumbered in increasing order; memoised, so the same window is found wherever it sits in the register)
+    and both are written back onto the register: V by renaming the wires, D by putting its table into the identity table
+    of n qubits.  D itself is then synthesised on the WHOLE register exactly as before (Qiskit's Clifford syntheses give
+    other circuits when idle qubits are left out), so the result is the one the whole-register computation gives
+    (compared window by window in tests/test_rot_s7_speed.py and work/S7/scripts/eqdump.py)."""
+    ws = _support(prims) if LOCAL else ()
+    if 0 < len(ws) < n:
+        fw = {w: i for i, w in enumerate(ws)}
+        small = _relabel(prims, fw)
+        key = (len(ws), tuple(small), optimize_count, order, split, free_order)
+        r = _CORE.get(key)
+        if r is None:
+            if len(_CORE) >= 20000:
+                _CORE.clear()
+            try:
+                r = (True,) + _core(len(ws), small, optimize_count, order, split, free_order)
+            except SynthFailed as e:
+                r = (False, e.args)
+            _CORE[key] = r
+        if not r[0]:
+            raise SynthFailed(*r[1])
+        out, D = _relabel(r[1], ws), _embed(r[2], ws, n)
+    else:
+        out, D = _core(n, prims, optimize_count, order, split, free_order)
+    return out + _gates_to_prims(_clifford_circuit(D))
+
+
+_CORE = {}
+
+
+def _embed(cl, ws, n):
+    """m-qubit Clifford on the wires ws (increasing) of an n-qubit register, identity elsewhere.  A table row is a sign times
+    a tensor product of I, X, Y, Z, so the row of X_ws[i] / Z_ws[i] is the m-qubit row with its letters moved to ws."""
+    import numpy as np
+    from qiskit.quantum_info import Clifford
+    m = len(ws)
+    t = cl.tableau
+    full = np.zeros((2 * n, 2 * n + 1), dtype=bool)
+    idx = np.arange(2 * n)
+    full[idx, idx] = True
+    w = np.array(ws)
+    rows = np.concatenate([w, n + w])
+    cols = np.concatenate([w, n + w])
+    full[np.ix_(rows, cols)] = t[:, :2 * m]
+    full[rows, 2 * n] = t[:, 2 * m]
+    return Clifford(full, validate=False, copy=False)
+
+
+def _core(n, prims, optimize_count=True, order='time', split=True, free_order=False):
+    """-> (prims of V, Clifford D): the result is D V (see module doc).  order: 'time' (rotations as the normal form lists them) or 'lex' (the
     canonical linear extension); both are orders of the same commutation trace.  Raises SynthFailed."""
     from qiskit import QuantumCircuit
     from qiskit.quantum_info import Clifford
@@ -240,9 +400,10 @@ def resynth(n, prims, optimize_count=True, order='time', split=True, free_order=
         if ins.operation.name not in ROT:
             skel.append(ins)
     K = Clifford(skel)
-    D = K.adjoint().compose(frame_tableau(F))          # operator C K^dag (K^dag first)
-    out += _gates_to_prims(_clifford_circuit(D))
-    return out
+    # operator D = C K^dag (K^dag first).  S7: D^dag = K C^dag is composed from the frame's own table (which IS C^dag) and
+    # inverted once, instead of inverting K and C^dag separately and composing; the same Clifford, hence the same table
+    D = _frame_tableau_dag(F).compose(K).adjoint()
+    return out, D
 
 
 def best_resynth(n, prims, post=None, key=None):
@@ -257,21 +418,40 @@ def best_resynth(n, prims, post=None, key=None):
     if _WORK[2] is not None and nr > _WORK[2]:
         raise SynthFailed('window of %d rotations is above the budget limit %d' % (nr, _WORK[2]))
     _WORK[0] += 1 + nr
+    tp = tuple(prims)
+    kbest = None
     for fo in ((False, True) if key else (False,)):
         for oc in (True, False):
             for split in (True, False):
                 order = 'time'
                 try:
-                    cand = resynth(n, prims, optimize_count=oc, order=order, split=split, free_order=fo)
-                    if post is not None:
-                        cand = post(n, cand)
+                    # S7: the cleaned-up variant is memoised (the same window is asked for under several keys; the
+                    # variants do not depend on the key).  The entry keeps `post` itself, so an id() can never be
+                    # mistaken for another function's.
+                    pk = (n, tp, oc, split, fo, id(post))
+                    hit = _POST.get(pk)
+                    if hit is not None and hit[0] is post:
+                        if hit[1] is None:
+                            raise SynthFailed(*hit[2])
+                        cand = list(hit[1])
+                    else:
+                        if len(_POST) >= 20000:
+                            _POST.clear()
+                        try:
+                            cand = resynth(n, prims, optimize_count=oc, order=order, split=split, free_order=fo)
+                            if post is not None:
+                                cand = post(n, cand)
+                        except SynthFailed as e:
+                            _POST[pk] = (post, None, e.args)
+                            raise
+                        _POST[pk] = (post, list(cand))
                 except SynthFailed as e:
                     log.append(((oc, split, fo), 'failed: %s' % e))
                     continue
                 c = kf(n, cand)
                 log.append(((oc, split, fo), c))
-                if best is None or c < kf(n, best):
-                    best = cand
+                if best is None or c < kbest:
+                    best, kbest = cand, c
     if best is None:
         raise SynthFailed('no variant: %s' % log)
     return best, log
@@ -301,6 +481,9 @@ _WORK = [0, None, None]          # [resyntheses done, limit or None]: a budget c
 def clear_cache():
     _WIN_CACHE.clear()
     _NET.clear()
+    _RES.clear()
+    _POST.clear()
+    _CORE.clear()
 
 
 def set_work_limit(limit, max_window=None):
