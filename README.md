@@ -164,9 +164,11 @@ commands, were accepted after an independent recount of a sample, and the raw ta
 * **Not everything is proved.** For compiled circuits a proof is found only for a part; circuits that use more than 24
   qubits of the chip cannot be checked at all and are refused. Circuits dominated by Toffoli / T gates are hard for the
   rotation prover.
-* **Time.** Seconds to about two minutes for circuits up to 10 qubits with the default effort; `--effort fast` takes
-  seconds; `--effort max` and circuits above 20 qubits can take many minutes. With the default effort the result for a
+* **Time.** With the default effort, on 38 circuits up to 10 qubits: median 36 s, longest 11 minutes (a busy machine);
+  `--effort fast` takes seconds; `--effort max` and circuits above 20 qubits can take many minutes. With the default effort the result for a
   small rotation circuit can differ between runs on a loaded machine, because one of the searches has a time budget.
+* **Gates.** `rccx`, `c3sqrtx` and other gates outside the table of the rotation optimizer are refused with a message
+  (2 of 40 test circuits); decompose them first.
 * **What is supported.** Unitary circuits of standard gates with final measurements. Mid-circuit measurements, resets
   and classically controlled gates are refused with a message (in Qiskit, `QoptRotPass` optimizes the unitary parts
   between them). Barriers are removed. User-defined gates are replaced by their definitions; a gate without a
