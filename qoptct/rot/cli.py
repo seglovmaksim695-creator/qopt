@@ -501,7 +501,7 @@ def main(argv):
     q.add_argument('--fast', type=int, nargs='?', const=FAST['work'], default=0, metavar='WORK',
                    help='fast mode: one start, fewer window sizes, 2 rounds, and a budget of WORK resyntheses (default %d); '
                    'counted in work, not seconds, so the result does not depend on machine load' % FAST['work'])
-    q.add_argument('--pauli-budget', type=float, default=120.0, help='seconds for the resynthesis rounds (default 120)')
+    q.add_argument('--pauli-budget', type=float, default=120.0, help='budget of the resynthesis rounds in seconds-equivalents of work (default 120; counted in work, not by the clock)')
     q.add_argument('--objective', choices=['auto', 'cx', 'depth', 'balanced'], default='auto',
                    help='auto (default): fewest CX among the results that are not deeper than the input (Q2); '
                         'cx: fewest CX, depth only where it costs no CX; depth: smallest depth, CX never above the '

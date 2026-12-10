@@ -674,15 +674,20 @@ def pauli_optimize(n, prims, ks=(1, 2, 3, 4, 6, 8, 12, 16, 24, 32, None), post=N
     return best
 
 
+WORK_PER_SECOND = 350     # S7: `budget` seconds are counted as this many work units (rotations resynthesised) each
+
+
 def pauli_optimize_rounds(n, prims, rounds=3, budget=120.0, **kw):
-    """pauli_optimize repeated on its own result while the CX count drops (at most `rounds` times, time budget)."""
-    import time
+    """pauli_optimize repeated on its own result while the CX count drops (at most `rounds` times).
+    S7: the budget is counted in WORK (rotations sent to resynthesis in this call, budget * WORK_PER_SECOND), not in seconds
+    of the clock: the number of rounds, and so the result, no longer depends on how busy the machine is (before, a pause of
+    the process or a slow machine ended the rounds earlier and gave another circuit)."""
     from .opt import cx_cost
-    t0 = time.time()
+    w0 = _WORK[0]
     kf = kw.get('key') or (lambda n_, p: cx_cost(p))
     cur = pauli_optimize(n, prims, **kw)
     for _ in range(rounds - 1):
-        if time.time() - t0 > budget or work_exhausted():
+        if _WORK[0] - w0 > budget * WORK_PER_SECOND or work_exhausted():
             break
         nxt = pauli_optimize(n, cur, **kw)
         if kf(n, nxt) >= kf(n, cur):

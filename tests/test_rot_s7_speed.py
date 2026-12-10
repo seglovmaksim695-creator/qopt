@@ -358,3 +358,27 @@ def test_qasm3_parse_memo_gives_independent_equal_circuits():
         loads3('OPENQASM 3.0; qubit[1] q; nonsense q[0];')
     with pytest.raises(Exception):              # a failure is not stored as a result
         loads3('OPENQASM 3.0; qubit[1] q; nonsense q[0];')
+
+
+def test_rounds_budget_is_work_not_seconds(monkeypatch):
+    """A slow clock must not change the result; a small work budget stops the rounds."""
+    import time as _time
+    n, prims = _prims(TWO_LOCAL)
+    ps.clear_cache()
+    a = ps.pauli_optimize_rounds(n, prims, rounds=3, budget=120.0, ks=(4, None))
+    t = [0.0]
+
+    def slow_clock():
+        t[0] += 1000.0
+        return t[0]
+    monkeypatch.setattr(_time, 'time', slow_clock)
+    ps.clear_cache()
+    b = ps.pauli_optimize_rounds(n, prims, rounds=3, budget=120.0, ks=(4, None))
+    monkeypatch.undo()
+    assert a == b
+    ps.clear_cache()
+    calls = []
+    real = ps.pauli_optimize
+    monkeypatch.setattr(ps, 'pauli_optimize', lambda *x, **k: (calls.append(1), real(*x, **k))[1])
+    ps.pauli_optimize_rounds(n, prims, rounds=3, budget=0.0, ks=(4, None))
+    assert len(calls) == 1
