@@ -226,7 +226,7 @@ def test_compile_hw_synthetic(hh):
     assert all(c.verified is True for c in r.best.values())
     assert r.best["hw"].metrics["twoq"] <= r.best["qiskit"].metrics["twoq"]
     r2 = compile_hw(qc, hh, seeds=(0,), trials=10, objective="twoq", strategies=["qiskit"])
-    assert r2.strategy == "qiskit"
+    assert r2.strategy.startswith("qiskit")  # may carry the "+blk" rebuild suffix
 
 
 def test_compile_hw_uses_qopt_logical(hh):
