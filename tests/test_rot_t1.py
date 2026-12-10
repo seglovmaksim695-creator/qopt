@@ -163,8 +163,10 @@ def test_certificate_refuses_reordered_unchanged_gates():
 def test_pick_balanced_rule():
     a = (10, 100, 'a')       # fewest CX but far deeper
     b = (12, 20, 'b')
-    assert _pick([a, b])[2] == 'b'
+    assert _pick([a, b], trade_depth=True)[2] == 'b'       # the T1 rule is now behind --trade-depth (L8)
+    assert _pick([a, b])[2] == 'a'                         # default: the fewest CX
     c = (10, 21, 'c')        # one more layer for two CX: CX first
+    assert _pick([c, b], trade_depth=True)[2] == 'c'
     assert _pick([c, b])[2] == 'c'
 
 
