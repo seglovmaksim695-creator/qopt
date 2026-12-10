@@ -289,6 +289,9 @@ def optimize_best_text(text, version_out=None, budget=60.0, eps='1e-9', cx=True,
     from .depth import count_text
     from .epsilon import to_fraction
     from .rigorous import fmt_up as fu
+    if blocks3:
+        from . import blocks3 as _b3
+        _b3._CACHE.clear()               # one call = one reproducible result, whatever ran before in this process
     d_text, rep = optimize_text(text, version_out, budget, False, cx=cx, objective=objective)
     info = dict(candidates={})
     rep['best_stage'] = info
