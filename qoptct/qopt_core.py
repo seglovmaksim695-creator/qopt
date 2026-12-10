@@ -2,6 +2,11 @@
 """qoptct 0.10.0 (project "qopt") -- verified Clifford+T circuit optimizer.
 Install: pip install qoptct  (neural mode --net: pip install "qoptct[net]"). Python: import qoptct.
 
+  qoptct optimize IN.qasm [-o OUT.qasm] [--target ibm_torino | --coupling-map 0-1,1-2] [--effort fast|default|max]
+      Input: OpenQASM 2 / 3 with any standard gates.  Chooses the strongest route that can be proved, writes the result
+      and prints CX / depth before and after, the status in plain words and the proved error bound
+      (`qoptct optimize --help`; Python: from qoptct import optimize; out, report = optimize(qc)).
+
   qoptct optimize INPUT.qc [-o OUTPUT] [--mode cx|balanced|t] [--clean] [--meas] [--net] [--post] [--report r.json]
       Input: Feynman .qc (H, X, Z, T, T*, S, S*, P, P*, tof with 1-3 qubits, multi-qubit Z/Zd).
       --mode cx (default): unitary result with minimum CX (portfolio of rewriting programs + phase folding;

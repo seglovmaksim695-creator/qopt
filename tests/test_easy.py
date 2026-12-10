@@ -226,6 +226,25 @@ def test_coupling_map_result_is_checked_and_labelled():
         assert 'NOT PROVED' in s
 
 
+@pytest.mark.slow
+def test_target_chip_model(tmp_path):
+    pytest.importorskip('qiskit_ibm_runtime')
+    src, dst = tmp_path / 'in.qasm', tmp_path / 'out.qasm'
+    src.write_text(DEMO)
+    r = run('optimize', src, '-o', dst, '--target', 'ibm_torino', '--report', tmp_path / 'r.json')
+    assert r.returncode == 0, r.stderr
+    rep = json.loads((tmp_path / 'r.json').read_text())
+    assert rep['mode'] == 'hw' and rep['status'] in PROOFS + ('CHECKED',) and 'offline model' in r.stdout
+    assert ('NOT PROVED' in r.stdout) == (rep['status'] == 'CHECKED')
+    from qiskit import qasm3
+    out = qasm3.loads(dst.read_text())
+    assert out.num_qubits == 133 and set(out.count_ops()) <= {'cz', 'rz', 'sx', 'x', 'measure'}
+    from qoptct.hw.check import verify_compiled
+    from qoptct.rot.blocks import read_text
+    assert verify_compiled(read_text(DEMO).remove_final_measurements(inplace=False),
+                           out.remove_final_measurements(inplace=False), rep['init_map'], rep['final_map']) is True
+
+
 def test_target_errors():
     qc = QuantumCircuit(4); qc.cx(0, 3)
     with pytest.raises(EasyError) as e:

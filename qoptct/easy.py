@@ -1014,7 +1014,7 @@ def _list_targets():
         from qiskit_ibm_runtime import fake_provider as fp
         names = sorted('ibm_' + n[4:-2].lower() if n.endswith('V2') else 'ibm_' + n[4:].lower()
                        for n in dir(fp) if n.startswith('Fake') and 'Provider' not in n and not n.endswith('V1')
-                       and n not in ('FakeBackend', 'FakeBackendV2'))
+                       and n not in ('FakeBackend', 'FakeBackendV2') and 'Fractional' not in n)
     except ImportError:
         print("(chip models need the optional package:  pip install 'qoptct[hw]')")
     print('\n'.join(names + ['line:N', 'ring:N', 'grid:RxC', 'heavyhex:D', 'full:N']))
