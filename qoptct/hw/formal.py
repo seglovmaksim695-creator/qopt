@@ -178,7 +178,12 @@ def rot_proof(logical, comp, init_map, final_map, eps=ROT_EPS, budget=ROT_BUDGET
             if sigma is None:
                 return None
         A, B, src, k = build_pair(logical, comp, init_map, final_map, sigma=sigma)
-        rep = check_texts(qasm2.dumps(_unroll(A)), qasm2.dumps(_unroll(B)), eps, budget, 64)
+        # U2 (HOLES U2-H1): Qiskit's OpenQASM 2 exporter prints an angle within 1e-12 of a pi fraction as that fraction, so the
+        # texts were not the circuits (2500 angles pi/4 + 9e-13 against pi/4: true distance 1.1e-9, answer proved-within-eps
+        # 1e-9).  The exact writer prints every double digit for digit and is accepted only if Qiskit reads the text back as
+        # the same instructions bit for bit; if it cannot write a circuit there is no proof (QCEC / numbers follow).
+        from ..easy import exact_text
+        rep = check_texts(exact_text(_unroll(A))[0], exact_text(_unroll(B))[0], eps, budget, 64)
     except Exception:
         return None
     if rep.get("status") == "PROVED":

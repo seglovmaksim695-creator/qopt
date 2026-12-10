@@ -1502,7 +1502,9 @@ def _main():
     global CONTRIB_SEC, REQUIRE_PROOF, AND_SEC
     p = _ArgParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="cmd", required=True, parser_class=_ArgParser)
-    o = sp.add_parser("optimize", help="optimize a .qc circuit (T / CX count); every written result is checked",
+    o = sp.add_parser("optimize", help="optimize a circuit: `qoptct optimize in.qasm -o out.qasm [--target ibm_torino]` for OpenQASM "
+                      "files with any gates (see `qoptct optimize --help`); a Feynman .qc file selects the Clifford+T optimizer "
+                      "(T / CX count). Every written result is checked",
                       description="Optimize a Clifford+T circuit given as a Feynman .qc file. Exit code 0: result "
                                   "written (and checked); 3: usage or input error.")
     o.add_argument("input", help="input circuit (.qc)")
@@ -1580,6 +1582,11 @@ def _main():
                   "input IN?  `qoptct check IN.qasm OUT.qasm [--eps E] [--perm P]` answers PROVED / PROVED-WITHIN-EPS / "
                   "REFUTED (with a counterexample) / UNKNOWN (module qoptct.check; `qoptct check --help`)")
     sp.add_parser("version")
+    if sys.argv[1:2] == ["optimize"]:
+        # U2: OpenQASM input (any gates), --target / --coupling-map -> qoptct.easy; a .qc input stays with the classic optimizer below
+        from .easy import main as easy_main, wants_easy
+        if wants_easy(sys.argv[2:]):
+            sys.exit(easy_main(sys.argv[2:]))
     if sys.argv[1:2] == ["check"]:
         from .check.cli import main as check_main
         sys.exit(check_main(sys.argv[2:]))
