@@ -2,6 +2,27 @@
 
 Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.8.0; 0.5.0 to 0.7.0 were not released separately.
 
+## Unreleased (development after 0.10.0)
+
+### One command, one function (branch u2)
+
+* `qoptct optimize in.qasm -o out.qasm [--target CHIP | --coupling-map MAP]`: one command for OpenQASM 2 / 3 files with any
+  standard gates. It chooses among the proved routes (`rot optimize --best`, `rot pauli` for small rotation circuits, `hw` for a
+  chip) and prints a short summary: CX and depth before / after, the status in plain words, the proved error bound. A `.qc` input
+  keeps the classic Clifford+T optimizer and all its options, unchanged.
+* `from qoptct import optimize; out, report = optimize(qc)` for Qiskit circuits, OpenQASM text and files; `qoptct.easy.pass_manager()`
+  and the transpiler plugin `init_method="qoptct_easy"`. `qoptct.optimize("file.qc", ...)` still returns the classic tuple.
+* Error messages with a hint for missing / empty / non-OpenQASM files, opaque and undefined gates, mid-circuit measurements,
+  too large inputs, unknown targets; `qoptct optimize --help`.
+* README rewritten around this entry point; the former README is `docs/REFERENCE.md`. Notebooks in `docs/notebooks/`.
+
+### Fixes of wrong labels in the hardware mode (found while building the above; U2-H2 is in the file reader of the released 0.10.0 too)
+
+| id | what happened | who is affected | now |
+|---|---|---|---|
+| U2-H2 | `qoptct hw FILE` read a file that gives a standard gate name its own definition (`gate sxdg a { h a; }`) with Qiskit's legacy reader, which ignores that definition. The compiled circuit and its verification label were about the library gate, not about the file (distance to the file's circuit up to 1.4) | Users of `qoptct hw` with OpenQASM 2 files that re-define a name of Qiskit's `qelib1.inc` with a different meaning (hand-written in the audit) | Such a file is accepted only if our reader, which follows the file, and the standard reader agree on the whole circuit; otherwise an error, exit code 3 |
+| U2-H1 | The rigorous hardware proof (`proved-within-eps`, added after 0.10.0) wrote both circuits with Qiskit's OpenQASM 2 exporter, which prints an angle within 1e-12 of a fraction of pi as that fraction. With more than about 1000 such angles the true distance can exceed 1e-9 while the label says it does not (reproduced: 2500 angles, true distance 1.1e-9) | Nobody on a released version (the label did not exist in 0.10.0) | Both circuits are written by an exact writer that is accepted only if Qiskit reads the text back bit for bit |
+
 ## 0.10.0 — 2026-12-07
 
 This one entry replaces the two internal entries "0.9.0.dev0" and "0.11.0.dev0". Those numbers were labels of development stages,

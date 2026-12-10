@@ -57,6 +57,7 @@ qoptct = "qoptct.qiskit_qopt:QoptOptimizationPlugin"
 
 [project.entry-points."qiskit.transpiler.init"]
 qoptct = "qoptct.qiskit_qopt:QoptInitPlugin"
+qoptct_easy = "qoptct.easy:QoptEasyInitPlugin"
 
 [tool.setuptools.packages.find]
 include = ["qoptct*"]

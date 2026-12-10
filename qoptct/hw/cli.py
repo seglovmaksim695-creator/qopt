@@ -17,18 +17,56 @@ import json
 import sys
 
 
+class AmbiguousFile(ValueError):
+    """The file gives a standard gate name its own definition and the standard reader does not read it that way."""
+
+
+_STD3 = ("p x y z h s sdg t tdg sx rx ry rz cx cy cz cp crx cry crz ch swap ccx cswap cu CX phase cphase id u1 u2 u3 U").split()
+
+
+def redefined_standard_names(text):
+    """Names that the text defines itself (`gate NAME ...` / `opaque NAME ...`) although the standard reader has a builtin gate
+    of that name (Qiskit's legacy qelib1.inc for OpenQASM 2, stdgates.inc for OpenQASM 3)."""
+    import re
+    from qiskit import qasm2
+    from ..stdgate import strip_comments
+    std = {ci.name for ci in qasm2.LEGACY_CUSTOM_INSTRUCTIONS} | set(_STD3)
+    return sorted(set(re.findall(r"\b(?:gate|opaque)\s+([A-Za-z_][A-Za-z0-9_]*)", strip_comments(text))) & std)
+
+
+def read_qasm_confirmed(text):
+    """OpenQASM 2 / 3 text -> QuantumCircuit as the standard reader (Qiskit) reads it.
+
+    U2 (HOLES U2-H2, the T1-H1 pattern in `qoptct hw`): Qiskit's legacy reader ignores a definition that the file gives to a
+    legacy name (`gate sxdg a { h a; }` is read as the library sxdg), so the compiled circuit and every label were about another
+    circuit than the file.  When the file defines such a name, it is accepted only if our own reader (which follows the file)
+    and the standard reader agree on the whole circuit (qoptct.rot.stdcheck); otherwise AmbiguousFile."""
+    clash = redefined_standard_names(text)
+    if clash:
+        try:
+            from ..rot.qasm import loads as rot_loads
+            from ..rot.stdcheck import check_text
+            chk = check_text(text, rot_loads(text, terminal_measure="keep"))
+        except Exception as e:
+            chk = {"agree": False, "why": "%s: %s" % (type(e).__name__, e)}
+        if not chk.get("agree"):
+            raise AmbiguousFile("the file defines its own gate under a standard name (%s) and the standard reader does not read "
+                                "it that way, so the meaning of the file is ambiguous (%s); rename the gate"
+                                % (", ".join(clash), str(chk.get("why"))[:200]))
+    if "OPENQASM 3" in text[:400]:
+        from qiskit import qasm3
+        return qasm3.loads(text)
+    from qiskit import qasm2
+    return qasm2.loads(text, custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS)
+
+
 def load_circuit(path):
     from qiskit import QuantumCircuit
     if path.endswith(".qc"):
         from .benchlib import from_qc
         return from_qc(path)
     text = open(path).read()
-    if "OPENQASM 3" in text[:400]:
-        from qiskit import qasm3
-        c = qasm3.loads(text)
-    else:
-        from qiskit import qasm2
-        c = qasm2.loads(text, custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS)
+    c = read_qasm_confirmed(text)
     c = c.remove_final_measurements(inplace=False)
     out = QuantumCircuit(c.num_qubits, global_phase=c.global_phase)
     for ins in c.data:

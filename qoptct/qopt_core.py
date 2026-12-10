@@ -2,6 +2,11 @@
 """qoptct 0.10.0 (project "qopt") -- verified Clifford+T circuit optimizer.
 Install: pip install qoptct  (neural mode --net: pip install "qoptct[net]"). Python: import qoptct.
 
+  qoptct optimize IN.qasm [-o OUT.qasm] [--target ibm_torino | --coupling-map 0-1,1-2] [--effort fast|default|max]
+      Input: OpenQASM 2 / 3 with any standard gates.  Chooses the strongest route that can be proved, writes the result
+      and prints CX / depth before and after, the status in plain words and the proved error bound
+      (`qoptct optimize --help`; Python: from qoptct import optimize; out, report = optimize(qc)).
+
   qoptct optimize INPUT.qc [-o OUTPUT] [--mode cx|balanced|t] [--clean] [--meas] [--net] [--post] [--report r.json]
       Input: Feynman .qc (H, X, Z, T, T*, S, S*, P, P*, tof with 1-3 qubits, multi-qubit Z/Zd).
       --mode cx (default): unitary result with minimum CX (portfolio of rewriting programs + phase folding;
@@ -1502,7 +1507,9 @@ def _main():
     global CONTRIB_SEC, REQUIRE_PROOF, AND_SEC
     p = _ArgParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="cmd", required=True, parser_class=_ArgParser)
-    o = sp.add_parser("optimize", help="optimize a .qc circuit (T / CX count); every written result is checked",
+    o = sp.add_parser("optimize", help="optimize a circuit: `qoptct optimize in.qasm -o out.qasm [--target ibm_torino]` for OpenQASM "
+                      "files with any gates (see `qoptct optimize --help`); a Feynman .qc file selects the Clifford+T optimizer "
+                      "(T / CX count). Every written result is checked",
                       description="Optimize a Clifford+T circuit given as a Feynman .qc file. Exit code 0: result "
                                   "written (and checked); 3: usage or input error.")
     o.add_argument("input", help="input circuit (.qc)")
@@ -1580,6 +1587,11 @@ def _main():
                   "input IN?  `qoptct check IN.qasm OUT.qasm [--eps E] [--perm P]` answers PROVED / PROVED-WITHIN-EPS / "
                   "REFUTED (with a counterexample) / UNKNOWN (module qoptct.check; `qoptct check --help`)")
     sp.add_parser("version")
+    if sys.argv[1:2] == ["optimize"]:
+        # U2: OpenQASM input (any gates), --target / --coupling-map -> qoptct.easy; a .qc input stays with the classic optimizer below
+        from .easy import main as easy_main, wants_easy
+        if wants_easy(sys.argv[2:]):
+            sys.exit(easy_main(sys.argv[2:]))
     if sys.argv[1:2] == ["check"]:
         from .check.cli import main as check_main
         sys.exit(check_main(sys.argv[2:]))

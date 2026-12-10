@@ -67,7 +67,7 @@ def _ecr_class():
 
 def native_exact(comp):
     """compiled circuit (compact qubits) -> (circuit of library gates only, Fraction bound added by the ECR rewriting).
-    NativeRefused on any instruction that is not exactly rz / sx / x / id / cx / cz / ECRGate."""
+    NativeRefused on any instruction that is not an exact library class (std_name) or exactly ECRGate: a user gate is refused."""
     ECR = _ecr_class()
     out = QuantumCircuit(comp.num_qubits)
     extra = Fraction(0)
@@ -88,8 +88,8 @@ def native_exact(comp):
             extra += ecr_bound()
             continue
         nm = std_name(op)
-        if nm not in _NATIVE:
-            raise NativeRefused("not a native library gate: %s" % op.name)
+        if nm is None:      # any exact library class is read exactly (after the merge with U2: not only the native gates)
+            raise NativeRefused("not a library gate: %s" % op.name)
         out.append(op, qs)
     return out, extra
 
@@ -165,12 +165,23 @@ def exact_texts(A, B, words=True, info=None):
         extra += more
         if info is not None:
             info["runs_rewritten"] = nrun
-    cb = from_qiskit_circ(B2, snap=False)
+    # U2: both texts come from qoptct.easy.exact_text, which accepts a text only if Qiskit reads it back as the same instruction
+    # list bit for bit (it raises otherwise: no proof).  A2 is the reference, B2 the compiled circuit after the rewritings above
+    # (their cost is in ``extra``).
+    from ..easy import exact_text as readback_text
+    ta = readback_text(A2)[0]
+    tb = readback_text(B2)[0]
     if words:
-        cb, more, ntie = tie_angles(cb)
-        extra += more
+        # tie_angles writes angles such as  x0 - pi/2  (an expression, no single double), so the tied text cannot be a bit-for-bit
+        # image of a Qiskit circuit; it is derived from the read-back-checked text tb, every change is charged to ``extra``, and
+        # check_texts adds the discrepancy between our reading and Qiskit's reading of the final text.  Nothing tied: tb is used.
+        from ..rot.qasm import loads
+        cb, more, ntie = tie_angles(loads(tb, snap=False))
+        if ntie:
+            extra += more
+            tb = dumps(cb, version=2, exact=True)
         if info is not None:
             info["angles_tied"] = ntie
     if info is not None:
         info["extra_bound"] = float(extra)
-    return exact_text(A2), dumps(cb, version=2, exact=True), extra
+    return ta, tb, extra

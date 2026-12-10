@@ -178,9 +178,13 @@ def rot_proof(logical, comp, init_map, final_map, eps=ROT_EPS, budget=ROT_BUDGET
             if sigma is None:
                 return None
         A, B, src, k = build_pair(logical, comp, init_map, final_map, sigma=sigma)
-        # E6: no Qiskit translation and no qasm2.dumps (it prints floats near a fraction of pi as that fraction, outside the
-        # bound): exact-class reading, exact doubles, ECR as a Clifford circuit, 1-qubit runs as Clifford+T words; the rigorous
-        # cost of those rewritings (``extra``) is taken out of eps before the symbolic check.
+        # U2 (HOLES U2-H1) / E6 (HOLES E6-H1): Qiskit's OpenQASM 2 exporter prints an angle within 1e-12 of a pi fraction as that
+        # fraction, so the texts were not the circuits (2500 angles pi/4 + 9e-13 against pi/4: true distance 1.1e-9, answer
+        # proved-within-eps 1e-9).  Both protections are kept:
+        #   E6: no Qiskit translation at all (exact-class reading, ECR as a Clifford circuit, 1-qubit runs as Clifford+T words);
+        #       the rigorous cost of those rewritings (``extra``) is taken out of eps before the symbolic check;
+        #   U2: the texts are written by qoptct.easy.exact_text (every double digit for digit) and accepted only if Qiskit reads
+        #       them back as the same instructions bit for bit; if a circuit cannot be written so there is no proof.
         from fractions import Fraction
         from .nativeproof import exact_texts
         ta, tb, extra = exact_texts(A, B, words=words, info=info)
