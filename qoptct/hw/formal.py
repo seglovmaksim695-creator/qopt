@@ -154,7 +154,7 @@ def ancilla_permutation(comp_compact, src, dst, k):
     return sigma
 
 
-def rot_proof(logical, comp, init_map, final_map, eps=ROT_EPS, budget=ROT_BUDGET):
+def rot_proof(logical, comp, init_map, final_map, eps=ROT_EPS, budget=ROT_BUDGET, info=None, words=True):
     """HW3: rigorous end-to-end check by qoptct.rot.epsilon.check_texts, as FULL unitaries on the k used qubits:
     [logical on the start positions, then a swap network that carries logical qubit i to its final position and every other start
     position to the position where the compiled circuit puts its content] against [compiled].  Equality of the full unitaries
@@ -178,29 +178,74 @@ def rot_proof(logical, comp, init_map, final_map, eps=ROT_EPS, budget=ROT_BUDGET
             if sigma is None:
                 return None
         A, B, src, k = build_pair(logical, comp, init_map, final_map, sigma=sigma)
-        rep = check_texts(qasm2.dumps(_unroll(A)), qasm2.dumps(_unroll(B)), eps, budget, 64)
-    except Exception:
+        # E6: no Qiskit translation and no qasm2.dumps (it prints floats near a fraction of pi as that fraction, outside the
+        # bound): exact-class reading, exact doubles, ECR as a Clifford circuit, 1-qubit runs as Clifford+T words; the rigorous
+        # cost of those rewritings (``extra``) is taken out of eps before the symbolic check.
+        from fractions import Fraction
+        from .nativeproof import exact_texts
+        ta, tb, extra = exact_texts(A, B, words=words, info=info)
+        rest = Fraction(str(eps)) - extra
+        if rest <= 0:
+            return None
+        rep = check_texts(ta, tb, rest, budget, 64)
+        if info is not None:
+            info["rot_status"] = rep.get("status")
+            info["rot_why"] = str(rep.get("why"))[:300]
+            info["rot_bound"] = (rep.get("bound") or {}).get("total_upper")
+    except Exception as e:
+        if info is not None:
+            info["rot_error"] = "%s: %s" % (type(e).__name__, str(e)[:200])
         return None
     if rep.get("status") == "PROVED":
-        return PROVED_EXACT
+        return PROVED_EXACT if extra == 0 else PROVED_EPS
     if rep.get("status") == "PROVED-WITHIN-EPS":
         return PROVED_EPS
     return None
 
 
+DENSE_WORK = 1 << 33    # default cost limit (gates * 2^(k+n)) of the dense rigorous proof inside verify_formal: well under a minute
+
+
+def dense_label(logical, comp, init_map, final_map, eps=ROT_EPS, max_work=DENSE_WORK, info=None):
+    """E6: ``proved-within-eps`` if :func:`qoptct.hw.dense.dense_proof` gives a rigorous bound <= eps (exact-class reading, ECR as the
+    exact Clifford, explicit layout, a-priori rounding bound), else None.  Never a refutation."""
+    try:
+        from .dense import dense_proof
+        if dense_proof(logical, comp, init_map, final_map, eps=eps, max_work=max_work, info=info) is True:
+            return PROVED_EPS
+    except Exception as e:       # anything unexpected: no answer, never a proof
+        if info is not None:
+            info["refused"] = "error: %s" % type(e).__name__
+    return None
+
+
 def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.0, numeric_fallback=True,
-                  max_numeric_qubits=24, rigorous=True):
-    """-> (True | False | None, label).  See the module doc for the labels.  ``rigorous`` (HW3): first try :func:`rot_proof`
-    (labels ``proved-within-eps`` / ``proved-exact``); if it has no answer the QCEC / numeric path below is used as before."""
+                  max_numeric_qubits=24, rigorous=True, dense_work=DENSE_WORK, info=None):
+    """-> (True | False | None, label).  See the module doc for the labels.  ``rigorous``: first the rigorous provers --
+    E6 :func:`dense_label` (dense bound, at most ``dense_work`` element updates), E6 :func:`native_proof` (symbolic, exact reading of
+    the native gates), HW3 :func:`rot_proof` -- with labels ``proved-within-eps`` / ``proved-exact``; if none has an answer the
+    QCEC / numeric path below is used as before.  ``info`` (dict, optional) receives ``method`` and the numbers of the proof."""
     n = logical.num_qubits
     init_map, final_map = list(init_map), list(final_map)
     if len(init_map) != n or len(final_map) != n or len(set(init_map)) != n or len(set(final_map)) != n:
         return False, "refuted"
     order, _ = _compact(comp, init_map, final_map)
     verdict = None
-    if rigorous and len(order) <= max(n, ROT_MAX_K):
-        lab = rot_proof(logical, comp, init_map, final_map)
+    if info is None:
+        info = {}
+    if rigorous:
+        d = {}
+        lab = dense_label(logical, comp, init_map, final_map, max_work=dense_work, info=d)
+        info["dense"] = d
         if lab is not None:
+            info["method"] = "dense"
+            return True, lab
+    if rigorous and len(order) <= max(n, ROT_MAX_K):
+        ri = {}
+        lab = rot_proof(logical, comp, init_map, final_map, info=ri)
+        info["rot"] = ri
+        if lab is not None:
+            info["method"] = "rot"
             return True, lab
     if len(order) <= max_qubits:
         A, B, src, k = build_pair(logical, comp, init_map, final_map)

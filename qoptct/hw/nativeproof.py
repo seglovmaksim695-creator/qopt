@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: Apache-2.0
+"""E6: exact texts of a (reference, compiled) pair for the symbolic prover ``qoptct.rot.epsilon.check_texts``.
+
+HW3 wrote both circuits with ``transpile(basis_gates=[u, cx, swap])`` + ``qiskit.qasm2.dumps``.  Two steps of that route were
+not covered by the bound (E6 finding, see work/E6/HOLES.md):
+  * ``qasm2.dumps`` prints a float that is within about 1e-11 of a fraction of pi as that fraction (rz(pi/2 + 2e-12) is written
+    ``pi/2``): the angle changes and nothing is added to the bound;
+  * the basis translation itself (ECR, sx, ... -> u) is float arithmetic of Qiskit, trusted.
+Here nothing is translated by Qiskit:
+  * every gate is read by its EXACT library class (``std_name``; other instructions of the REFERENCE are replaced by their Qiskit
+    definitions, other instructions of the COMPILED circuit are refused) and written under its own name with the exact double
+    of every angle (``repr``), by ``qoptct.rot.qasm.dumps(exact=True)``;
+  * ``ECRGate`` (exact class) is written as the Clifford circuit  s a; sx b; cx a, b; x a;  and the distance between the ECR
+    matrix and this circuit (zero in exact arithmetic) is bounded rigorously by :func:`qoptct.hw.dense.dense_bound` (about 1e-15)
+    and ADDED to the bound once per ECR gate;
+  * a 1-qubit run rz/sx/x whose angles are not fractions of pi but whose matrix is a Clifford+T matrix (Qiskit's 1-qubit
+    resynthesis writes  H T H ...  as rz(a) sx rz(b) sx rz(c) with a, b, c that are no fractions of pi) is replaced by a
+    Clifford+T word; the distance between the run and the word is bounded by interval arithmetic on integers
+    (``qoptct.rot.blockcert.block_bound``) and ADDED to the bound.
+The caller subtracts the added bounds from eps before it asks ``check_texts``.
+"""
+from fractions import Fraction
+
+from qiskit import QuantumCircuit
+
+from ..rot.qasm import _special_kind as _kind, dumps, expand_custom, from_qiskit_circ, std_name
+
+__all__ = ["NativeRefused", "ecr_clifford", "ecr_bound", "exact_texts"]
+
+_NATIVE = {"rz", "sx", "x", "cx", "cz", "id"}     # library gates accepted in a compiled circuit (plus ECRGate)
+_ECR = {}
+
+
+class NativeRefused(ValueError):
+    pass
+
+
+def ecr_clifford():
+    """the Clifford circuit that equals ECR(0, 1) up to a global phase: s 0; sx 1; cx 0, 1; x 0"""
+    c = QuantumCircuit(2)
+    c.s(0)
+    c.sx(1)
+    c.cx(0, 1)
+    c.x(0)
+    return c
+
+
+def ecr_bound():
+    """Fraction >= min_phi || ECR - e^{i phi} (s; sx; cx; x) ||_op, by the dense rigorous bound (2 qubits).  The true value is 0;
+    the number returned is the rounding bound of that computation (about 1e-15).  RuntimeError if it is not tiny."""
+    if "b" not in _ECR:
+        from qiskit.circuit.library import ECRGate
+        from .dense import dense_bound
+        a = QuantumCircuit(2)
+        a.append(ECRGate(), [0, 1])
+        b = dense_bound(a, ecr_clifford(), [0, 1], [0, 1])["bound"]
+        if b > Fraction(1, 10 ** 13):
+            raise RuntimeError("ECRGate is not the Clifford circuit s; sx; cx; x (bound %g)" % float(b))
+        _ECR["b"] = b
+    return _ECR["b"]
+
+
+def _ecr_class():
+    from qiskit.circuit.library import ECRGate
+    return ECRGate
+
+
+def native_exact(comp):
+    """compiled circuit (compact qubits) -> (circuit of library gates only, Fraction bound added by the ECR rewriting).
+    NativeRefused on any instruction that is not exactly rz / sx / x / id / cx / cz / ECRGate."""
+    ECR = _ecr_class()
+    out = QuantumCircuit(comp.num_qubits)
+    extra = Fraction(0)
+    for ins in comp.data:
+        op = ins.operation
+        kind = _kind(op)
+        if kind in ("barrier", "delay", "global_phase"):
+            continue
+        if kind is not None or ins.clbits or getattr(op, "condition", None) is not None:
+            raise NativeRefused("unsupported instruction %s" % op.name)
+        qs = [comp.find_bit(q).index for q in ins.qubits]
+        if getattr(op, "base_class", type(op)) is ECR and not op.params:
+            a, b = qs
+            out.s(a)
+            out.sx(b)
+            out.cx(a, b)
+            out.x(a)
+            extra += ecr_bound()
+            continue
+        nm = std_name(op)
+        if nm not in _NATIVE:
+            raise NativeRefused("not a native library gate: %s" % op.name)
+        out.append(op, qs)
+    return out, extra
+
+
+def exact_text(qc):
+    """library-gate circuit -> OpenQASM 2 text with the exact double of every angle (no rounding, no recognition of fractions of pi)"""
+    return dumps(from_qiskit_circ(qc, snap=False), version=2, exact=True)
+
+
+def exact_texts(A, B, words=True, info=None):
+    """(reference A, compiled B) of ``formal.build_pair`` -> (text of A, text of B, Fraction extra bound).  See the module doc.
+    Raises NativeRefused / qoptct.rot Unsupported when a circuit cannot be read exactly."""
+    A2 = expand_custom(A)
+    B2, extra = native_exact(B)
+    if words:
+        from .runs import rewrite_runs
+        B2, more, nrun = rewrite_runs(B2)
+        extra += more
+        if info is not None:
+            info["runs_rewritten"] = nrun
+    if info is not None:
+        info["extra_bound"] = float(extra)
+    return exact_text(A2), exact_text(B2), extra
