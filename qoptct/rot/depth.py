@@ -328,6 +328,16 @@ def prims_depth(n, prims, sched=False):
     return gate_depth(schedule(g) if sched else g)
 
 
+def prims_depth_acc(n, prims):
+    """Q2: the depth the writer will reach, as closely as it can be computed without proving: tree ladders, then (a) as is and
+    (b) native rx / ry / sx instead of h p h (`compress_1q`), each after commutation scheduling; the smallest.  Slower than
+    `prims_depth`; used to compare a few finished candidates, not inside the window search."""
+    from .opt import name_gates
+    from .qasm import prims_to_circ
+    g = name_gates(prims_to_circ(n, prims, 'p', None, None, None, 0, ladder='tree').gates)
+    return min(gate_depth(schedule(g)), gate_depth(schedule(compress_1q(g))))
+
+
 _NOSCHED = ('measure', 'reset', 'barrier', 'delay', 'if_else', 'while_loop', 'for_loop', 'switch_case')
 
 
@@ -405,7 +415,7 @@ def count_text(text):
 
 def input_guard(text, out_text, rep, objective, cx_key):
     """D2: an optimizer result that is deeper than the input and has no fewer CX is worse than doing nothing.  Then the
-    INPUT text is returned (identity: equal by construction, nothing to prove).  `cx_key(objective, cx, depth, cx_in)`
+    INPUT text is returned (identity: equal by construction, nothing to prove).  `cx_key(objective, cx, depth, cx_in, depth_in)`
     is `cli.objective_key`.  -> (text, rep), possibly the unchanged pair.  Never applied when the output QASM version
     differs from the input's."""
     try:
@@ -413,8 +423,8 @@ def input_guard(text, out_text, rep, objective, cx_key):
             return out_text, rep
         cx_i, d_i = count_text(text)
         cx_o, d_o = count_text(out_text)
-        ki = cx_key(objective, cx_i, d_i, cx_i)
-        ko = cx_key(objective, cx_o, d_o, cx_i)
+        ki = cx_key(objective, cx_i, d_i, cx_i, d_i)
+        ko = cx_key(objective, cx_o, d_o, cx_i, d_i)
         rep['depth_guard'] = dict(input=(cx_i, d_i), output=(cx_o, d_o), kept='output')
         if ki is not None and (ko is None or ki < ko):
             rep['depth_guard']['kept'] = 'input'
