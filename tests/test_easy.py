@@ -255,6 +255,26 @@ def test_hw_proof_does_not_trust_the_qasm2_exporter():
     assert rot_proof(lo, lo.copy(), [0, 1], [0, 1], eps='1e-11') in ('proved-exact', 'proved-within-eps')
 
 
+def test_hw_refuses_a_file_that_redefines_a_standard_gate_name(tmp_path):
+    """HOLES U2-H2: `qoptct hw` read `gate sxdg a { h a; }` ... `sxdg q[0];` as the library sxdg and labelled the result."""
+    from qoptct.hw.cli import AmbiguousFile, load_circuit, read_qasm_confirmed, redefined_standard_names
+    p = tmp_path / 'spoof.qasm'
+    p.write_text(SPOOF)
+    assert redefined_standard_names(SPOOF) == ['sxdg']
+    with pytest.raises(AmbiguousFile):
+        load_circuit(str(p))
+    r = run('hw', '--backend', 'line:2', p, '-o', tmp_path / 'o.qasm')
+    assert r.returncode == 3 and 'ambiguous' in r.stderr and not (tmp_path / 'o.qasm').exists()
+    # a file that re-defines a standard name with the SAME meaning is still accepted (old Qiskit exports do that) ...
+    same = H2 + 'gate rzz(theta) a,b { cx a,b; u1(theta) b; cx a,b; }\nqreg q[2];\nh q[0];\nrzz(0.3) q[0],q[1];\n'
+    assert redefined_standard_names(same) == ['rzz'] and read_qasm_confirmed(same).num_qubits == 2
+    # ... and so are files with their own gates under other names, and plain files
+    own = H2 + 'gate mygate a,b { cx a,b; t b; }\nqreg q[2];\nmygate q[0],q[1];\n'
+    assert redefined_standard_names(own) == [] and read_qasm_confirmed(own).num_qubits == 2
+    p.write_text(DEMO)
+    assert load_circuit(str(p)).num_qubits == 3
+
+
 # --------------------------------------------------------------------------------------------------- command line
 def test_cli_optimize_qasm(tmp_path):
     src, dst, rj = tmp_path / 'in.qasm', tmp_path / 'out.qasm', tmp_path / 'r.json'

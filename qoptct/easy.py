@@ -120,8 +120,6 @@ def _summary(r):
     else:
         L.append('  CX gates     : %s -> %s%s' % (b.get('cx'), a.get('cx'), _pct(b.get('cx'), a.get('cx'))))
         L.append('  depth        : %s -> %s%s' % (b.get('depth'), a.get('depth'), _pct(b.get('depth'), a.get('depth'))))
-        if b.get('gates') is not None:
-            L.append('  gates        : %s -> %s' % (b.get('gates'), a.get('gates')))
         L.append('                 (both circuits counted the same way: rewritten to {cx, u}, a swap = 3 CX)')
     head, expl = STATUS_TEXT.get(r.get('status'), (str(r.get('status')), ''))
     L.append('  status       : %s' % head)

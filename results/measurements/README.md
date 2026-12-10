@@ -12,6 +12,10 @@ busy with other work, so **times are only indicative**; counts (CX, T, rotations
 | `R6/` | `rot optimize --blocks` | `results.csv`, `summary.md`, `winloss.md`, `labels.md`, `qb_table.md` | 64 circuits up to 10 qubits: all with a label, distance within the stated bound; 50 damaged copies, none proved |
 | `R7/` | `rot pauli` on VQE, QAOA and QNN circuits | `results.csv`, `summary.md`, `tcount.md`, `potential.md` | 10 pairs up to 12 qubits: distance <= 1e-9; 12 damaged copies, none proved |
 | `V12/` | `qoptct check` on 327 outputs of Qiskit O1/O2/O3, TKET, PyZX | `tables.md` | 40 proved pairs of 11-20 qubits compared on 3 random states (distance <= 1e-6); 60 damaged copies, none proved |
+| `T1/` | `rot optimize --best` against the plain optimizer, Qiskit O3 and TKET, 141 circuits (89 with every output checked) | `summary.md` (in Russian: "вход" = input, "глубина" = depth), `results.csv` | coordinator: 75 inputs up to 12 qubits, 0 outputs unequal by `Operator` (registry T1) |
+| `Q2/` | `rot pauli` in its `auto` mode on 22 VQE / QAOA / QNN circuits; cells are CX/depth | `table.md` | coordinator: 15 circuits up to 12 qubits, 0 unequal by `Operator` (registry Q2) |
+| `HW3/` | hardware mode on the chip models kolkata / torino / sherbrooke (38 circuits each) and fez / brisbane / mumbai (21) | `tables.md` | coordinator: 735 rows up to 9 logical qubits, two-qubit counts recomputed, 717 labelled rows equal to the logical circuit (registry HW3) |
+| `U2/` | the one-command entry `qoptct optimize` on the four shipped example circuits (README table "Before and after") | `examples.md`, `examples.json`; made by `scripts/easy_examples.py` | every changed output compared with the input by `Operator`; chip rows by the numeric layout check |
 | `HW1/` | hardware mode against Qiskit O3 and TKET on three fake IBM chips (scouting run, not the final hardware code) | `tables.md` | the number of two-qubit gates recounted for 90 outputs; QCEC on 90 compressed circuits: 52 equivalent, 0 not equivalent, 38 no answer |
 
 How to read the tables:

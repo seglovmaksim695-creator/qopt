@@ -72,7 +72,7 @@ def main():
             L.append('| %s | %d | %d | %d | %d | %d | %s | %s | %s | %s |' % (
                 r['circuit'], r['qubits'], r['before']['cx'], r['after']['cx'], r['before']['depth'], r['after']['depth'],
                 r['status'], r['bound'] if r['bound'] is not None else '-',
-                {None: '- (input returned)', 0: 'proved'}.get(r['independent_check_exit'], 'exit %s' % r['independent_check_exit']),
+                {None: '- (input returned)', 0: 'proved', 1: 'REFUTED', 2: 'UNKNOWN (not decided)'}[r['independent_check_exit']],
                 r['seconds']))
     chip = [r for r in rows if r['kind'] == 'chip']
     if chip:

@@ -1,0 +1,151 @@
+{
+ "version": "0.10.0",
+ "rows": [
+  {
+   "kind": "logical",
+   "circuit": "qft_8",
+   "qubits": 8,
+   "before": {
+    "cx": 68,
+    "depth": 58,
+    "gates": 40
+   },
+   "after": {
+    "cx": 63,
+    "depth": 37,
+    "gates": 113
+   },
+   "status": "PROVED",
+   "label": "proved-exact",
+   "bound": "9.86e-15",
+   "route": "rot pauli (auto) [pauli]",
+   "independent_check_exit": 0,
+   "operator_equal": true,
+   "seconds": 137.7
+  },
+  {
+   "kind": "logical",
+   "circuit": "qaoa_10",
+   "qubits": 10,
+   "before": {
+    "cx": 104,
+    "depth": 72,
+    "gates": 82
+   },
+   "after": {
+    "cx": 79,
+    "depth": 45,
+    "gates": 152
+   },
+   "status": "PROVED-WITHIN-EPS",
+   "label": "proved-within-eps",
+   "bound": "6.69e-15",
+   "route": "rot optimize --best [best-pauli]",
+   "independent_check_exit": 2,
+   "operator_equal": true,
+   "seconds": 68.1
+  },
+  {
+   "kind": "logical",
+   "circuit": "vqe_real_amp_10",
+   "qubits": 10,
+   "before": {
+    "cx": 27,
+    "depth": 17,
+    "gates": 67
+   },
+   "after": {
+    "cx": 27,
+    "depth": 17,
+    "gates": 67
+   },
+   "status": "UNCHANGED",
+   "label": "input-returned",
+   "bound": null,
+   "route": "rot optimize --best + rot pauli (auto)",
+   "independent_check_exit": null,
+   "operator_equal": true,
+   "seconds": 66.9
+  },
+  {
+   "kind": "logical",
+   "circuit": "ghz_8",
+   "qubits": 8,
+   "before": {
+    "cx": 7,
+    "depth": 8,
+    "gates": 8
+   },
+   "after": {
+    "cx": 7,
+    "depth": 8,
+    "gates": 8
+   },
+   "status": "UNCHANGED",
+   "label": "input-returned",
+   "bound": null,
+   "route": "rot optimize --best",
+   "independent_check_exit": null,
+   "operator_equal": true,
+   "seconds": 0.1
+  },
+  {
+   "kind": "chip",
+   "circuit": "qaoa_10",
+   "target": "ibm_torino",
+   "qubits": 10,
+   "before": {
+    "cx": 104,
+    "depth": 72,
+    "gates": 82
+   },
+   "after": {
+    "twoq": 162,
+    "depth2q": 75,
+    "depth": 269,
+    "fid": 0.31938351305894985
+   },
+   "reference_qiskit_o3": {
+    "twoq": 227,
+    "depth2q": 123,
+    "depth": 346,
+    "fid": 0.2065740631409772,
+    "verification": null
+   },
+   "status": "CHECKED",
+   "label": "checked-qcec",
+   "route": "qoptct hw: hw+blk (objective fid)",
+   "numeric_check": true,
+   "seconds": 50.3
+  },
+  {
+   "kind": "chip",
+   "circuit": "qft_8",
+   "target": "ibm_torino",
+   "qubits": 8,
+   "before": {
+    "cx": 68,
+    "depth": 58,
+    "gates": 40
+   },
+   "after": {
+    "twoq": 75,
+    "depth2q": 45,
+    "depth": 158,
+    "fid": 0.5799826540543844
+   },
+   "reference_qiskit_o3": {
+    "twoq": 93,
+    "depth2q": 61,
+    "depth": 184,
+    "fid": 0.47237616836482077,
+    "verification": null
+   },
+   "status": "PROVED-WITHIN-EPS",
+   "label": "proved-within-eps",
+   "route": "qoptct hw: hw+blk (objective fid)",
+   "numeric_check": true,
+   "seconds": 39.7
+  }
+ ]
+}
