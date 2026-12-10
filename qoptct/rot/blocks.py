@@ -41,7 +41,8 @@ def read_text(text):
     from qiskit import qasm2, qasm3
     if text.lstrip().startswith('OPENQASM 2'):
         return qasm2.loads(text, custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS)
-    return qasm3.loads(text)
+    from ..stdgate import loads3
+    return loads3(text)
 
 
 def collect_blocks(gl):

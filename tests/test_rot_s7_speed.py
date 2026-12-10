@@ -320,3 +320,41 @@ def test_incremental_canon_on_circuits_and_non_positive_input():
     rots = [((1, 1, 3), Ang.pi(_F(1, 8))), (herm(1, 0), Ang.pi(_F(1, 4))), ((1, 1, 3), Ang.pi(_F(1, 8)))]
     F1, F2 = Frame(1), Frame(1)
     assert slow_canon(F1, list(rots))[0] == ps._canon(F2, list(rots))[0] and F1.key() == F2.key()
+
+
+def test_cx_pass_on_block_wires_equals_whole_register():
+    from qoptct.rot import opt
+    for seed in range(12):
+        rng = random.Random(seed)
+        n, prims = _prims(rand_qasm(4, 60, 700 + seed, sym=bool(seed % 2)))
+        big = rng.choice((6, 9, 13))
+        ws = sorted(rng.sample(range(big), n))
+        moved = ps._relabel(prims, ws)
+        # two separate blocks on other wires as well
+        extra = [('cx', a, b) for a, b in [(0, big - 1), (big - 1, 0), (0, big - 1)] if a != b]
+        for circ in (moved, moved + [('h', ws[0])] + moved, extra + moved):
+            res = []
+            for local in (False, True):
+                opt.LOCAL = local
+                try:
+                    res.append((opt.cx_pass(big, circ), opt.optimize_prims(big, circ)))
+                finally:
+                    opt.LOCAL = True
+            assert res[0] == res[1]
+
+
+def test_qasm3_parse_memo_gives_independent_equal_circuits():
+    from qiskit import qasm3
+    from qoptct.stdgate import loads3, qiskit_read
+    from qoptct.rot.blocks import read_text
+    t = rand_qasm(4, 30, 5)
+    a = loads3(t)
+    a.h(0)                                      # a caller may change its copy
+    a.data[0] = a.data[1]
+    b, c, d = loads3(t), read_text(t), qiskit_read(t)[0]
+    ref = qasm3.loads(t)
+    assert b == ref and c == ref and d == ref and a != ref
+    with pytest.raises(Exception):
+        loads3('OPENQASM 3.0; qubit[1] q; nonsense q[0];')
+    with pytest.raises(Exception):              # a failure is not stored as a result
+        loads3('OPENQASM 3.0; qubit[1] q; nonsense q[0];')
