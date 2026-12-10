@@ -490,6 +490,10 @@ def main(argv):
                         'if better than the plain result by (CX, depth); a changed result is PROVED-WITHIN-EPS (see '
                         'qoptct.rot.best)')
     o.add_argument('--no-merge1q', action='store_true', help='with --best: keep single-qubit runs as they are')
+    o.add_argument('--trade-depth', action='store_true',
+                   help='with --best: allow MORE CX than the --blocks result when the depth saved is larger than the '
+                        'CX added (the 0.11 rule); default: the fewest CX, then the least depth')
+    o.add_argument('--no-blocks3', action='store_true', help='with --best: skip the blocks on three wires')
     o.add_argument('--eps', default='1e-9', help='with --blocks / --best: largest allowed total distance (default 1e-9)')
     q = sp.add_parser('pauli', help='R7: Pauli-rotation resynthesis (new H / CX skeleton), proved by the exact '
                       'Pauli-frame normal form; falls back to rot optimize', description=pauli_text.__doc__)
@@ -525,7 +529,8 @@ def main(argv):
         if a.cmd == 'optimize' and a.best:
             from .best import optimize_best_text
             out_text, rep = optimize_best_text(text, a.qasm, a.budget, a.eps, cx=not a.no_cx, objective=a.objective,
-                                               merge1q=not a.no_merge1q)
+                                               merge1q=not a.no_merge1q, trade_depth=a.trade_depth,
+                                               **({'blocks3': 0} if a.no_blocks3 else {}))
         elif a.cmd == 'optimize' and a.blocks:
             from .blocks import optimize_blocks_text
             out_text, rep = optimize_blocks_text(text, a.qasm, a.budget, a.eps, cx=not a.no_cx, objective=a.objective)

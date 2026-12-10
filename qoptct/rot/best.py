@@ -111,9 +111,10 @@ def cz2cx_pass(qc):
     return out, plan, dict(cz=len(plan))
 
 
-def _certified_step(text, step):
-    """step(qc) -> (new qc or None, plan, info).  -> (new_text or None, bound Fraction, info).  The certificate runs on
-    the written text as the standard reader reads it."""
+def _certified_step(text, step, cert=certify):
+    """step(qc) -> (new qc or None, plan, info).  -> (new_text or None, bound Fraction, info).  The certificate (`cert`:
+    blockcert.certify, or cert3.certify3 for blocks on three wires) runs on the written text as the standard reader
+    reads it."""
     from qiskit import qasm2, qasm3
     from .blocks import read_text
     ver3 = not text.lstrip().startswith('OPENQASM 2')
@@ -125,8 +126,8 @@ def _certified_step(text, step):
     qn = read_text(txt)
     a, b = gate_list(qc), gate_list(qn)
     plan = plan + _rounding_blocks(a, b, plan)
-    cert = certify(a, b, plan, qc.num_qubits, qn.num_qubits)
-    return txt, cert['total'], info
+    res = cert(a, b, plan, qc.num_qubits, qn.num_qubits)
+    return txt, res['total'], info
 
 
 def _rounding_blocks(a, b, plan):
@@ -169,8 +170,23 @@ def _disc(rep):
     return Fraction(d) if d is not None else Fraction(0)
 
 
-def _improve(base, total, budget, cx, objective, merge1q, rounds, reopt_gates):
-    """Certified rewrites of the (proved) text `base`.  -> (text, total bound Fraction, info).  Raises on any failure."""
+def _blocks3_step(objective, work):
+    from .blocks3 import blocks3_pass
+
+    def f(qc):
+        return blocks3_pass(qc, objective=objective, work=work)
+    return f
+
+
+ROUNDS_3Q = 2              # L8: rounds of 3-wire blocks (each followed by the 2-qubit rounds)
+WORK_3Q = 1500             # L8: numeric fits per 3-wire round (structural limit, reproducible)
+
+
+def _improve(base, total, budget, cx, objective, merge1q, rounds, reopt_gates, blocks3=0):
+    """Certified rewrites of the (proved) text `base`.  -> (text, total bound Fraction, info).  Raises on any failure.
+    blocks3 > 0 (L8): after the 2-qubit rounds, blocks on three wires are re-synthesised (blocks3.blocks3_pass, certified
+    by cert3.certify3 on the written text) with that work limit; after a successful 3-wire round the 2-qubit rounds run
+    again."""
     from .cli import optimize_text
     from .depth import count_text, schedule_text
     from .rigorous import fmt_up as fu
@@ -178,31 +194,50 @@ def _improve(base, total, budget, cx, objective, merge1q, rounds, reopt_gates):
     blk = info['blocks']
     cur = base
     cur_cx = count_text(base)[0]
-    for r in range(rounds):
-        b_text, b_bound, b_info = _certified_step(cur, _blocks_step(objective))
-        step = dict(round=r + 1, blocks=b_info)
-        info['rounds'].append(step)
-        if b_text is None:
+
+    def rounds2(cur, cur_cx, total):
+        for r in range(rounds):
+            b_text, b_bound, b_info = _certified_step(cur, _blocks_step(objective))
+            step = dict(round=r + 1, blocks=b_info)
+            info['rounds'].append(step)
+            if b_text is None:
+                break
+            for k in blk:
+                blk[k] += b_info.get(k, 0)
+            total += b_bound
+            cur = b_text
+            step['bound'] = fu(b_bound)
+            if reopt_gates and _ngates(cur) <= reopt_gates:
+                o_text, o_rep = optimize_text(cur, None, budget, False, cx=cx, objective=objective, layout=False, guard=False)
+                step['reopt'] = o_rep.get('status')
+                if o_text is not None:
+                    o_cx, b_cx = count_text(o_text)[0], count_text(cur)[0]
+                    step['reopt_cx'] = (b_cx, o_cx)
+                    if o_cx <= b_cx:
+                        total += _disc(o_rep)
+                        cur = o_text
+            new_cx = count_text(cur)[0]
+            step['cx'] = new_cx
+            if new_cx >= cur_cx:
+                break
+            cur_cx = new_cx
+        return cur, min(cur_cx, count_text(cur)[0]), total
+
+    cur, cur_cx, total = rounds2(cur, cur_cx, total)
+    for _ in range(ROUNDS_3Q if blocks3 else 0):
+        from .cert3 import certify3
+        t_text, t_bound, t_info = _certified_step(cur, _blocks3_step(objective, blocks3), cert=certify3)
+        info.setdefault('blocks3', []).append(dict(t_info, bound=fu(t_bound)))
+        if t_text is None:
             break
-        for k in blk:
-            blk[k] += b_info.get(k, 0)
-        total += b_bound
-        cur = b_text
-        step['bound'] = fu(b_bound)
-        if reopt_gates and _ngates(cur) <= reopt_gates:
-            o_text, o_rep = optimize_text(cur, None, budget, False, cx=cx, objective=objective, layout=False, guard=False)
-            step['reopt'] = o_rep.get('status')
-            if o_text is not None:
-                o_cx, b_cx = count_text(o_text)[0], count_text(cur)[0]
-                step['reopt_cx'] = (b_cx, o_cx)
-                if o_cx <= b_cx:
-                    total += _disc(o_rep)
-                    cur = o_text
-        new_cx = count_text(cur)[0]
-        step['cx'] = new_cx
-        if new_cx >= cur_cx:
+        t_cx = count_text(t_text)[0]
+        if t_cx >= cur_cx:
             break
-        cur_cx = new_cx
+        total += t_bound
+        cur, cur_cx = t_text, t_cx
+        for k in ('replaced', 'cx_before', 'cx_after'):
+            blk[k] += t_info.get(k, 0)
+        cur, cur_cx, total = rounds2(cur, cur_cx, total)
     if merge1q:
         z_text, z_bound, z_info = _certified_step(cur, cz2cx_pass)
         m_text, m_bound, m_info = _certified_step(z_text if z_text is not None else cur, merge1q_pass)
@@ -226,10 +261,14 @@ PAULI_GATES = 4000          # the Pauli-resynthesis base only for inputs with at
 PAULI_WORK = 4000           # rot pauli --fast work budget (resynthesised rotations; reproducible)
 
 
-def _pick(cands):
-    """cands: [(cx, depth, tag, ...)].  CX first; a candidate with fewer CX but more depth than another one is taken
-    only if the CX saved >= the depth added (the D1 `balanced` rule), so a small CX gain never buys a large depth."""
+def _pick(cands, trade_depth=False):
+    """cands: [(cx, depth, tag, ...)].  Default (L8): the fewest CX, then the least depth -- so the result never has more
+    CX than any candidate (the dev result and the `--blocks` result are candidates).  trade_depth=True (the T1 rule,
+    flag --trade-depth): a candidate with fewer CX but more depth than another one is taken only if the CX saved >= the
+    depth added (the D1 `balanced` rule), i.e. CX may be given up for depth."""
     best = min(cands, key=lambda c: (c[0], c[1]))
+    if not trade_depth:
+        return best
     for c in sorted(cands, key=lambda c: (c[1], c[0])):
         if c is best:
             break
@@ -240,7 +279,8 @@ def _pick(cands):
 
 
 def optimize_best_text(text, version_out=None, budget=60.0, eps='1e-9', cx=True, objective='cx', merge1q=True,
-                       rounds=ROUNDS_BEST, reopt_gates=REOPT_GATES, pauli=True):
+                       rounds=ROUNDS_BEST, reopt_gates=REOPT_GATES, pauli=True, trade_depth=False, blocks3=WORK_3Q,
+                       blocks_base=True):
     """-> (out_text or None, report).  None only when the plain optimizer could not prove anything AND no certified
     rewrite applied (the caller writes the input).  Bases: the `rot optimize` result (dev) and, for inputs with at most
     PAULI_GATES gates, the `rot pauli --fast` result (exact Pauli-frame proof); each is improved by `_improve`; the
@@ -278,10 +318,23 @@ def optimize_best_text(text, version_out=None, budget=60.0, eps='1e-9', cx=True,
                 bases.append(('pauli', p_text, _disc(p_rep), p_rep))
         except Exception as e:
             info['pauli'] = dict(why='%s: %s' % (type(e).__name__, str(e)[:200]))
+    if blocks_base and version_out is None:
+        # L8: the `rot optimize --blocks` result (stage A written without the depth layout, then blocks) as one more
+        # base, so that --best never has more CX than --blocks.  Its own certified bound is the starting total.
+        try:
+            from .blocks import optimize_blocks_text
+            k_text, k_rep = optimize_blocks_text(text, version_out, budget, eps, cx=cx, objective=objective)
+            info['blocks_base'] = dict(status=k_rep.get('status'), stage=k_rep.get('stage'))
+            if k_text is not None:
+                info['blocks_base']['result'] = count_text(k_text)
+            if k_text is not None and k_rep.get('status') == 'PROVED-WITHIN-EPS' and k_rep.get('bound_upper'):
+                bases.append(('blk', k_text, Fraction(str(k_rep['bound_upper'])), k_rep))
+        except Exception as e:
+            info['blocks_base'] = dict(why='%s: %s' % (type(e).__name__, str(e)[:200]))
     cands = [(cx_d, dep_d, 'dev', d_text, Fraction(0), None)]
     for tag, b_text, t0, b_rep in bases:
         try:
-            out, total, inf = _improve(b_text, t0, budget, cx, objective, merge1q, rounds, reopt_gates)
+            out, total, inf = _improve(b_text, t0, budget, cx, objective, merge1q, rounds, reopt_gates, blocks3=blocks3)
             c = count_text(out)
             inf['result'] = c
             inf['bound'] = fu(total)
@@ -298,7 +351,7 @@ def optimize_best_text(text, version_out=None, budget=60.0, eps='1e-9', cx=True,
             cands.append((c[0], c[1], tag, out, total, inf))
         except Exception as e:                   # any failure of a candidate: it is dropped
             info['candidates'][tag] = dict(why='%s: %s' % (type(e).__name__, str(e)[:300]))
-    best = _pick(cands)
+    best = _pick(cands, trade_depth)
     kd = objective_key(objective, cx_d, dep_d, cx_d)
     kb = objective_key(objective, best[0], best[1], cx_d)
     if best[2] == 'dev' or kb is None or not kb < kd or best[0] > cx_d:
