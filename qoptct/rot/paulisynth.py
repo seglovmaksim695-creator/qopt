@@ -29,44 +29,163 @@ _NET = {}
 
 
 def _canon(F, rots, max_rounds=10000):
-    """Same algorithm and same result as qoptct.rot.pauliframe._canon with snap_tol=None (tested for equality in
-    tests/test_rot_pauli_speed.py); only the commutation test is faster (int.bit_count).  Used for SYNTHESIS only: the
-    prover (pauliframe.prove_frame) keeps its own, untouched code."""
-    rots = list(rots)
-    for _ in range(max_rounds):
-        L = []
-        for P, th in rots:
-            j = len(L) - 1
-            px, pz = P[0], P[1]
-            while j >= 0:
-                Q = L[j][0]
-                if Q == P:
-                    L[j] = (P, L[j][1] + th)
+    """The normal form of qoptct.rot.pauliframe._canon with snap_tol=None: the same list and the same frame (compared on
+    thousands of random lists in tests/test_rot_s7_speed.py).  Used for SYNTHESIS only: the prover
+    (pauliframe.prove_frame) keeps its own, untouched code.
+
+    S7: pauliframe._canon repeats, until nothing changes, (M) the merge pass over the whole list and (S) ONE Clifford
+    extraction / removal at the first rotation that needs it, with every later rotation conjugated -- about m rounds of an
+    O(m * scan) pass (qaoa_50: 4.6e9 commutation tests).  Here the same rounds are made, in the same order, but every
+    round only touches what the round can change:
+      * the list keeps its places (a merged / removed rotation leaves a hole), so 'first' and 'later' mean the same;
+      * stop[x] = the rotation at which the backward scan of x stopped (the nearest earlier one that does not commute
+        with x; every rotation between commutes with x and is about another Pauli).  An extraction at i conjugates all
+        rotations after i by one Clifford K, so relations between two rotations after i do not change, and a rotation
+        that commutes with P_i is not changed at all.  Hence after the extraction the merge pass can only act on a
+        rotation whose stop has just disappeared (i removed, or a rotation merged away); those are re-scanned from the
+        place of the lost stop, in list order (a heap), exactly what the full pass would do with them;
+      * only rotations that share a qubit with P_i can fail to commute with it: they are found by a qubit -> rotations
+        index instead of a pass over the list;
+      * an angle is split again only after it changed (merge or sign change).
+    The round count of the original (events + the closing rounds) is kept, so 'gave up' (None) happens for the same input."""
+    from heapq import heappop, heappush
+    m = len(rots)
+    PX, PZ, TH = [0] * m, [0] * m, [None] * m
+    for j, (P, th) in enumerate(rots):
+        if P[2] != (P[0] & P[1]).bit_count() % 4:          # not in the positive Hermitian form: use the reference code
+            from .pauliframe import _canon as _ref
+            r, _ = _ref(F, rots, max_rounds)
+            return r, 0
+        PX[j], PZ[j], TH[j] = P[0], P[1], th
+    alive = [True] * m
+    stop = [-1] * m
+    deps = [None] * m             # deps[j]: rotations whose scan stopped at j (may hold outdated entries; checked on use)
+    st = [False] * m              # st[j]: the angle of j was split and needs nothing
+    col = {}                      # qubit -> set of live rotations whose Pauli acts on it
+
+    def bits(v):
+        while v:
+            b = v & -v
+            yield b.bit_length() - 1
+            v ^= b
+
+    def scan(x, q):
+        """Backward scan of x from place q.  -> j when x merges into j (its angle is added there), else -1 (stop[x] set)."""
+        px, pz = PX[x], PZ[x]
+        j = q
+        while j >= 0:
+            if alive[j]:
+                qx, qz = PX[j], PZ[j]
+                if qx == px and qz == pz:
+                    TH[j] = TH[j] + TH[x]
+                    st[j] = False
+                    return j
+                if ((qx & pz).bit_count() + (qz & px).bit_count()) & 1:
+                    stop[x] = j
+                    if deps[j] is None:
+                        deps[j] = [x]
+                    else:
+                        deps[j].append(x)
+                    return -1
+            j -= 1
+        stop[x] = -1
+        return -1
+
+    def kill(x):
+        alive[x] = False
+        for q in bits(PX[x] | PZ[x]):
+            col[q].discard(x)
+
+    merged = False                # did the last merge pass merge anything?
+    for x in range(m):            # round 1, pass M
+        if scan(x, x - 1) >= 0:
+            alive[x] = False
+            merged = True
+        else:
+            for q in bits(PX[x] | PZ[x]):
+                if q in col:
+                    col[q].add(x)
+                else:
+                    col[q] = {x}
+    events = 0
+    ptr = 0                       # every live rotation before ptr has st = True
+    while True:
+        i = ptr
+        k = rest = None
+        while i < m:              # pass S: the first rotation that needs an extraction or is zero
+            if alive[i] and not st[i]:
+                th = TH[i]
+                k, rest = _split(th)
+                if k or rest != th or not th.c:
                     break
-                if ((Q[0] & pz).bit_count() + (Q[1] & px).bit_count()) & 1:
-                    j = -1
-                    break
-                j -= 1
-            if j < 0:
-                L.append((P, th))
-        changed = len(L) != len(rots)
-        for i, (P, th) in enumerate(L):
-            k, rest = _split(th)
-            if k or rest != th:
-                f = (lambda Q, P=P, k=k: conj_rot(Q, P, k))
-                later = [_positive(f(Q), u) for Q, u in L[i + 1:]]
-                F.post(f)
-                L = L[:i] + ([(P, rest)] if rest.c else []) + later
-                changed = True
-                break
-            if not th.c:
-                L = L[:i] + L[i + 1:]
-                changed = True
-                break
-        rots = L
-        if not changed:
-            return rots, 0
-    return None, 0
+                st[i] = True
+            i += 1
+        if i >= m:
+            break
+        events += 1
+        if events >= max_rounds:
+            return None, 0
+        ptr = i
+        lost = None
+        th = TH[i]
+        if k or rest != th:
+            P = (PX[i], PZ[i], (PX[i] & PZ[i]).bit_count() % 4)
+            F.post(lambda Q, P=P, k=k: conj_rot(Q, P, k))
+            if k % 4:
+                cand = set()
+                for q in bits(P[0] | P[1]):
+                    cand |= col[q]
+                for s in cand:
+                    if s <= i:
+                        continue
+                    Q = (PX[s], PZ[s], (PX[s] & PZ[s]).bit_count() % 4)
+                    Q2, th2 = _positive(conj_rot(Q, P, k), TH[s])
+                    if th2 is not TH[s]:
+                        TH[s] = th2
+                        st[s] = False
+                    if Q2[0] != Q[0] or Q2[1] != Q[1]:
+                        old, new = Q[0] | Q[1], Q2[0] | Q2[1]
+                        for q in bits(old & ~new):
+                            col[q].discard(s)
+                        for q in bits(new & ~old):
+                            if q in col:
+                                col[q].add(s)
+                            else:
+                                col[q] = {s}
+                        PX[s], PZ[s] = Q2[0], Q2[1]
+            if rest.c:
+                TH[i] = rest
+                st[i] = False
+            else:
+                kill(i)
+                lost = i
+        else:                     # a zero rotation is dropped (nothing is conjugated)
+            kill(i)
+            lost = i
+        merged = False
+        if lost is not None and deps[lost]:            # pass M of the next round, restricted to what can change
+            heap = []
+            for x in deps[lost]:
+                if alive[x] and stop[x] == lost:
+                    heappush(heap, x)
+            while heap:
+                x = heappop(heap)
+                d = stop[x]
+                if not alive[x] or d < 0 or alive[d]:  # an outdated or repeated entry
+                    continue
+                t = scan(x, d - 1)
+                if t >= 0:
+                    kill(x)
+                    merged = True
+                    if t < ptr:
+                        ptr = t
+                    if deps[x]:
+                        for y in deps[x]:
+                            if alive[y] and stop[y] == x:
+                                heappush(heap, y)
+    if events + 1 + (1 if merged else 0) > max_rounds:
+        return None, 0
+    return [((PX[j], PZ[j], (PX[j] & PZ[j]).bit_count() % 4), TH[j]) for j in range(m) if alive[j]], 0
 
 
 def network(n, prims, split=True):

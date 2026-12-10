@@ -13,7 +13,8 @@ from qiskit.quantum_info import Clifford, random_clifford
 from qoptct.rot import paulisynth as ps
 from qoptct.rot.cli import frame_prover, pauli_text
 from qoptct.rot.depth import count_text
-from qoptct.rot.pauliframe import Frame, frame_of, sign_of
+from qoptct.rot.angle import Ang
+from qoptct.rot.pauliframe import Frame, _canon as slow_canon, frame_of, herm, sign_of
 from qoptct.rot.qasm import loads
 from test_rot_pauli import TWO_LOCAL, rand_qasm
 
@@ -265,3 +266,57 @@ def test_pauli_text_same_with_and_without_local(monkeypatch):
         b, rb = pauli_text(text)
         monkeypatch.setattr(ps, 'LOCAL', True)
         assert a == b and ra['status'] == rb['status'] and ra.get('stage') == rb.get('stage')
+
+
+def _rand_rots(rng, n, m, pool):
+    rots = []
+    for _ in range(m):
+        x, z = rng.randrange(1 << n), rng.randrange(1 << n)
+        if not (x | z):
+            x = 1
+        rots.append((herm(x, z), rng.choice(pool)(rng)))
+    return rots
+
+
+_F = __import__('fractions').Fraction
+_POOLS = [
+    # many Clifford angles: extractions, removals, sign changes, merges to zero
+    [lambda r: Ang.pi(_F(r.randrange(-8, 9), 4)), lambda r: Ang.pi(_F(r.randrange(-16, 17), 8)), lambda r: Ang()],
+    # numeric angles as a QASM file gives them, plus exact ones
+    [lambda r: Ang({'rad': _F(r.uniform(-7, 7))}), lambda r: Ang.pi(_F(r.randrange(-8, 9), 4)),
+     lambda r: Ang({'rad': _F(r.choice([0.25, -0.25, 1.5])), 'pi': _F(r.randrange(-4, 5), 4)})],
+    # symbols
+    [lambda r: Ang({r.choice('ab'): _F(r.choice([1, -1, 2]))}), lambda r: Ang({'a': 1, 'pi': _F(r.randrange(-8, 9), 4)}),
+     lambda r: Ang.pi(_F(r.randrange(-8, 9), 4)), lambda r: Ang({'a': _F(-1)})],
+]
+
+
+@pytest.mark.parametrize('seed', range(60))
+def test_incremental_canon_equals_pauliframe_canon(seed):
+    """Same list, same frame, same 'gave up' as the reference normal form, on lists built to merge, cancel and cascade."""
+    rng = random.Random(seed)
+    for rep in range(25):
+        n = rng.choice((1, 2, 2, 3, 3, 4, 6))
+        m = rng.choice((0, 1, 2, 5, 12, 30, 60))
+        rots = _rand_rots(rng, n, m, _POOLS[(seed + rep) % 3])
+        mr = rng.choice((10000, 10000, 1, 2, 3, 5, 8, 13, 21, 40))
+        F1, F2 = Frame(n), Frame(n)
+        a, _ = slow_canon(F1, list(rots), mr)
+        b, _ = ps._canon(F2, list(rots), mr)
+        assert a == b, (seed, rep, n, m, mr)
+        if a is not None:
+            assert F1.key() == F2.key()
+
+
+def test_incremental_canon_on_circuits_and_non_positive_input():
+    for seed in range(20):
+        n, prims = _prims(rand_qasm(5, 80, 40 + seed, sym=bool(seed % 2)))
+        F1, r1 = frame_of(n, prims)
+        F2, r2 = frame_of(n, prims)
+        a, _ = slow_canon(F1, r1)
+        b, _ = ps._canon(F2, r2)
+        assert a == b and F1.key() == F2.key()
+    # a Pauli that is not in the positive form goes to the reference code (same answer by construction)
+    rots = [((1, 1, 3), Ang.pi(_F(1, 8))), (herm(1, 0), Ang.pi(_F(1, 4))), ((1, 1, 3), Ang.pi(_F(1, 8)))]
+    F1, F2 = Frame(1), Frame(1)
+    assert slow_canon(F1, list(rots))[0] == ps._canon(F2, list(rots))[0] and F1.key() == F2.key()
