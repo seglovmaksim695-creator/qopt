@@ -197,9 +197,12 @@ def _main_synth(a):
         print('NOT PROVED: %s; the input was written to %s unchanged' % (rep.get('why'), a.output))
     return code
 
-def objective_key(objective, cx, depth, cx_in=None):
+def objective_key(objective, cx, depth, cx_in=None, depth_in=None):
     """Sort key of a proved candidate (smaller is better); None = not allowed.  cx: CX first (depth only breaks ties);
-    depth: depth first, CX never above the input's; balanced: CX + depth."""
+    depth: depth first, CX never above the input's; balanced: CX + depth; auto (Q2): fewest CX among the results that are not
+    deeper than the input (depth_in), those that are deeper rank after all that are not."""
+    if objective == 'auto':
+        return (depth_in is not None and depth > depth_in, cx, depth)
     if objective == 'depth':
         return None if (cx_in is not None and cx > cx_in) else (depth, cx)
     if objective == 'balanced':
@@ -267,7 +270,7 @@ def frame_prover(n, out_prims, ref_prims, budget=60.0):
 FAST = dict(work=4000, max_window=700, ks=(None,), rounds=8, opt_start=False, work2=500, ks2=(32, 16, 8, 4, 2, 1), rounds2=2)
 
 
-def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0, fast=None, objective='cx'):
+def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0, fast=None, objective='auto'):
     """`_pauli_core` plus the D2 input guard."""
     out_text, rep = _pauli_core(text, version_out, budget, exact, pauli_budget, fast, objective)
     if out_text is not None:
@@ -276,7 +279,7 @@ def pauli_text(text, version_out=None, budget=60.0, exact=False, pauli_budget=12
     return out_text, rep
 
 
-def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0, fast=None, objective='cx'):
+def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=120.0, fast=None, objective='auto'):
     """R7 ladder: Pauli-rotation resynthesis (qoptct.rot.paulisynth, new H / CX skeleton) PROVED by the exact
     Pauli-frame normal form; it is kept only if (CX, rotations) is lexicographically smaller than for the result of
     `rot optimize` (which is PROVED by its own ladder) -- otherwise the `rot optimize` result, else nothing.  Report 'stage':
@@ -284,12 +287,22 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
     from .fold import fold as _fold
     from .opt import cancel as _cancel
     from .paulisynth import pauli_optimize_rounds
-    from .depth import prims_depth
+    from .depth import prims_depth, prims_depth_acc
     INF = (float('inf'), float('inf'))
     cx_in = [None]
+    depth_in = [None]
+    acc_in = [None]
+    d_text = [None]
+    if objective == 'auto':          # the bar is the depth of the INPUT TEXT (what the user has), not of the best rewriting of it
+        from .depth import count_text
+        try:
+            d_text[0] = count_text(text)[1] - (1 if 'measure' in text else 0)
+        except Exception:
+            pass
+    sub_obj = 'cx' if objective == 'auto' else objective       # `rot optimize` knows cx | depth | balanced
 
     def kf(n, p):                 # D1: candidate key (CX, depth) / (depth, CX) / (CX + depth, CX); never None
-        return objective_key(objective, cx_cost(p), prims_depth(n, p), cx_in[0]) or INF
+        return objective_key(objective, cx_cost(p), prims_depth(n, p), cx_in[0], depth_in[0]) or INF
 
     def light(n, p):
         return _fold(n, _cancel(_fold(n, p)))
@@ -305,10 +318,16 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
         kw = dict(ks=fa['ks']) if fa else {}
 
         cx_in[0] = cx_cost(prims)
+        depth_in[0] = prims_depth(n, prims)
+        acc_in[0] = prims_depth_acc(n, prims)
+        if d_text[0] is not None:
+            acc_in[0] = max(acc_in[0], d_text[0])
 
-        def key(p):
+        def key(p):                 # final choice among finished candidates: the accurate (writer-like) depth
             c = counts(p)
-            return kf(n, p) + (c['arbitrary'] + c['t_like'],)
+            k = (kf(n, p) if objective == 'cx' else
+                 objective_key(objective, cx_cost(p), prims_depth_acc(n, p), cx_in[0], acc_in[0]) or INF)
+            return k + (c['arbitrary'] + c['t_like'],)
         starts = [prims] if (fa and not fa['opt_start']) else [prims, optimize_prims(n, prims)]
         nin = sum(1 for p in prims if p[0] == 'ph' and not p[2].is_clifford())
         try:
@@ -317,20 +336,53 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
         except SynthFailed:
             pass
         best = optimize_prims(n, prims) if fa else None       # fast: `rot optimize` result as a candidate
-        # objective cx: the CX-only search (as before D1) runs first, then the depth-aware one; final choice by key
-        keys = (None, kf) if objective == 'cx' else (kf,)
-        for start in starts:
-            for sk in keys:
-                cur = pauli_optimize_rounds(n, start, rounds=fa['rounds'] if fa else 3, budget=pauli_budget / len(starts),
-                                            post=light, final=light, key=sk, **kw)
-                if fa and fa['work2']:
-                    set_work_limit(fa['work2'], fa['max_window'])
-                    cur = pauli_optimize_rounds(n, cur, rounds=fa['rounds2'], budget=pauli_budget / len(starts),
-                                                post=light, final=light, ks=fa['ks2'], key=sk)
-                    set_work_limit(fa['work'], fa['max_window'])
-                cur = optimize_prims(n, cur)
-                if best is None or key(cur) < key(best):
-                    best = cur
+        # objective cx / auto: the CX-only search (as before D1) runs first, then the depth-aware one; final choice by key
+        def kbal(n_, p):          # Q2: the smooth CX + depth key finds window combinations that the lexicographic key cannot reach
+            return objective_key('balanced', cx_cost(p), prims_depth(n_, p)) or INF
+        def kfc(n_, p):           # the dev key: CX first, depth only breaks ties
+            return objective_key('cx', cx_cost(p), prims_depth(n_, p)) or INF
+
+        def devkey(p):
+            c = counts(p)
+            return kfc(n, p) + (c['arbitrary'] + c['t_like'],)
+
+        def search(keys, best, kk=key):
+            for start in starts:
+                for sk in keys:
+                    cur = pauli_optimize_rounds(n, start, rounds=fa['rounds'] if fa else 3, budget=pauli_budget / len(starts),
+                                                post=light, final=light, key=sk, **kw)
+                    if fa and fa['work2']:
+                        set_work_limit(fa['work2'], fa['max_window'])
+                        cur = pauli_optimize_rounds(n, cur, rounds=fa['rounds2'], budget=pauli_budget / len(starts),
+                                                    post=light, final=light, ks=fa['ks2'], key=sk)
+                        set_work_limit(fa['work'], fa['max_window'])
+                    cur = optimize_prims(n, cur)
+                    if best is None or kk(cur) < kk(best):
+                        best = cur
+            return best
+        if objective == 'cx':
+            best = search((None, kf), best)
+        elif objective == 'auto':
+            # Q2 rule: first the result of the CX-only search (as in dev); it is returned when it is not deeper than the input,
+            # the depth-aware candidates are tried only when it is deeper
+            dev_best = search((None, kfc), best, devkey)
+            if dev_best is not None and prims_depth_acc(n, dev_best) <= acc_in[0]:
+                return dev_best
+            best = search((kf, kbal), dev_best)
+        else:
+            best = search((kf,), best)
+        if objective != 'cx':
+            # Q2: depth-aware layered synthesis (commuting layers, parallel rotations), CX-saving windows within the depth cap
+            from .paulilayers import hybrid
+            cap = depth_in[0] if objective == 'auto' else None      # None: no depth added to the layered result
+            for cstart in starts[:1]:
+                try:
+                    cur = hybrid(n, cstart, cap, post=light)
+                except SynthFailed:
+                    continue
+                for cc in (cur, optimize_prims(n, cur)):
+                    if best is None or key(cc) < key(best):
+                        best = cc
         return best
     cands = {}
     if fast:
@@ -344,7 +396,7 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
             p_rep['stage'] = 'pauli'
             p_rep['candidates'] = {'pauli': p_rep['after']['cx_total']}
             return p_text, p_rep
-    o_text, o_rep = optimize_text(text, version_out, budget, exact, objective=objective)
+    o_text, o_rep = optimize_text(text, version_out, budget, exact, objective=sub_obj)
     if fast:
         o_rep['stage'] = ('optimize-' + o_rep['stage']) if o_text is not None else 'none'
         o_rep['pauli_attempt'] = dict(status=p_rep.get('status'), why=p_rep.get('why'))
@@ -357,8 +409,16 @@ def _pauli_core(text, version_out=None, budget=60.0, exact=False, pauli_budget=1
         p_text, p_rep = None, dict(status='NOT_PROVED', why='pauli resynthesis failed: %r' % e)
     if p_text is not None:
         cands['pauli'] = p_rep['after']['cx_total']
+    d_in = [None]
+    if objective == 'auto':
+        from .depth import count_text
+        try:
+            d_in[0] = count_text(text)[1]
+        except Exception:
+            d_in[0] = None
+
     def rkey(r):
-        k = objective_key(objective, r['after']['cx_total'], r.get('depth_written', 0), r['before']['cx_total']) or INF
+        k = objective_key(objective, r['after']['cx_total'], r.get('depth_written', 0), r['before']['cx_total'], d_in[0]) or INF
         return k + (r['after']['arbitrary'] + r['after']['t_like'],)
     if p_text is not None and (o_text is None or rkey(p_rep) < rkey(o_rep)):
         p_rep['stage'] = 'pauli'
@@ -442,8 +502,9 @@ def main(argv):
                    help='fast mode: one start, fewer window sizes, 2 rounds, and a budget of WORK resyntheses (default %d); '
                    'counted in work, not seconds, so the result does not depend on machine load' % FAST['work'])
     q.add_argument('--pauli-budget', type=float, default=120.0, help='seconds for the resynthesis rounds (default 120)')
-    q.add_argument('--objective', choices=['cx', 'depth', 'balanced'], default='cx',
-                   help='cx (default): fewest CX, depth only where it costs no CX; depth: smallest depth, CX never above the '
+    q.add_argument('--objective', choices=['auto', 'cx', 'depth', 'balanced'], default='auto',
+                   help='auto (default): fewest CX among the results that are not deeper than the input (Q2); '
+                        'cx: fewest CX, depth only where it costs no CX; depth: smallest depth, CX never above the '
                         'input; balanced: a change is accepted when the CX saved >= the depth added')
     q.add_argument('--exact-angles', action='store_true', help='see rot fold')
     try:
