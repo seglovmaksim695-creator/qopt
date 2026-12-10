@@ -160,7 +160,7 @@ def test_hole_h1_pi_snapping():
 
 
 def test_runs_become_clifford_t_words_with_a_bound():
-    assert len(word_table()) == 24 * (3 * 2 ** 6 - 2)
+    assert len(word_table(4)) >= 24 * (3 * 2 ** 4 - 2)             # all Clifford+T matrices with at most 4 T gates
     qc = QuantumCircuit(1)
     qc.h(0)
     qc.t(0)

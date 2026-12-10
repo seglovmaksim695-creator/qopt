@@ -243,6 +243,11 @@ def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.
     if rigorous and len(order) <= max(n, ROT_MAX_K):
         ri = {}
         lab = rot_proof(logical, comp, init_map, final_map, info=ri)
+        if lab is None and (ri.get("runs_rewritten") or ri.get("angles_tied")) and ri.get("rot_status") == "NOT_PROVED":
+            ri2 = {}                 # the rewriting of 1-qubit runs is a heuristic: ask once more for the circuit as it is
+            lab = rot_proof(logical, comp, init_map, final_map, info=ri2, words=False)
+            if lab is not None:
+                ri = ri2
         info["rot"] = ri
         if lab is not None:
             info["method"] = "rot"

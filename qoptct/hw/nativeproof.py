@@ -99,6 +99,61 @@ def exact_text(qc):
     return dumps(from_qiskit_circ(qc, snap=False), version=2, exact=True)
 
 
+PAIR_TOL = 1e-11
+
+
+def tie_angles(circ):
+    """rot Circ (exact double angles) -> (Circ, Fraction bound, number of angles tied).
+
+    A 2-qubit block resynthesis leaves pairs such as rz(a) before a control and rz(q pi/4 - a) after it, with a generic double a:
+    the two doubles are related only up to rounding, so the exact difference is a tiny number instead of a fraction of pi and the
+    symbolic prover cannot merge them.  Here every rz angle x that is no multiple of pi/4 is compared with the earlier such angles
+    x0 (representatives): if |x - (s x0 + q pi/4)| < PAIR_TOL for a sign s and an integer q, the gate is rewritten to the exact
+    angle s x0 + q pi/4.  Cost: an rz whose angle moves by d changes the circuit by at most |d| / 2 in operator norm up to a global
+    phase; |d| itself (an exact rational upper bound, pi enclosed by rationals) is added to the bound returned."""
+    import math
+    from ..rot.angle import Ang
+    from ..rot.rigorous import PI_HI, PI_LO
+    from ..rot.qasm import Circ
+    q4 = math.pi / 4
+    reps = []
+    gates = []
+    total = Fraction(0)
+    tied = 0
+    for name, qs, angs in circ.gates:
+        if name == "rz" and len(angs) == 1 and set(angs[0].c) == {"rad"}:
+            xf = angs[0].c["rad"]
+            x = float(xf)
+            r = x / q4
+            if abs(r - round(r)) * q4 >= 1e-9:
+                hit = None
+                for x0f, x0 in reps:
+                    for s in (1, -1):
+                        t = (x - s * x0) / q4
+                        k = round(t)
+                        if abs(t - k) * q4 < PAIR_TOL:
+                            hit = (x0f, s, k)
+                            break
+                    if hit:
+                        break
+                if hit is None:
+                    reps.append((xf, x))
+                else:
+                    x0f, s, k = hit
+                    v = xf - s * x0f
+                    kq = Fraction(k, 4)
+                    d = max(abs(v - kq * PI_LO), abs(v - kq * PI_HI))
+                    if d > 0:
+                        c = {"rad": s * x0f}
+                        if k:
+                            c["pi"] = kq
+                        angs = (Ang(c),)
+                        total += d
+                        tied += 1
+        gates.append((name, qs, angs))
+    return Circ(circ.n, gates, circ.gphase, circ.params, circ.measures, circ.ncl, circ.rec), total, tied
+
+
 def exact_texts(A, B, words=True, info=None):
     """(reference A, compiled B) of ``formal.build_pair`` -> (text of A, text of B, Fraction extra bound).  See the module doc.
     Raises NativeRefused / qoptct.rot Unsupported when a circuit cannot be read exactly."""
@@ -110,6 +165,12 @@ def exact_texts(A, B, words=True, info=None):
         extra += more
         if info is not None:
             info["runs_rewritten"] = nrun
+    cb = from_qiskit_circ(B2, snap=False)
+    if words:
+        cb, more, ntie = tie_angles(cb)
+        extra += more
+        if info is not None:
+            info["angles_tied"] = ntie
     if info is not None:
         info["extra_bound"] = float(extra)
-    return exact_text(A2), exact_text(B2), extra
+    return exact_text(A2), dumps(cb, version=2, exact=True), extra
