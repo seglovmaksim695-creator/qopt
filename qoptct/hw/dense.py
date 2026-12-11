@@ -58,6 +58,14 @@ class DenseRefused(ValueError):
     """no proof possible by this module (unsupported instruction, too large, formula disagreement)"""
 
 
+
+def _has_own_matrix(op):
+    """True if Qiskit can give this gate a matrix without its definition (__array__ or an own to_matrix): Operator uses that matrix."""
+    if hasattr(op, "__array__"):
+        return True
+    from qiskit.circuit import Gate
+    return getattr(type(op), "to_matrix", Gate.to_matrix) is not Gate.to_matrix
+
 def _mp():
     import mpmath
     return mpmath
@@ -236,6 +244,14 @@ def read_gates(circ, qmap=None):
     return out
 
 
+def _qasm2_defined_gate():
+    try:
+        from qiskit.qasm2.parse import _DefinedGate
+        return _DefinedGate
+    except Exception:
+        return None
+
+
 def _expand(circ):
     """Every instruction that is neither an exact library gate (std_name) nor exactly ECRGate is replaced by its Qiskit definition,
     recursively (like qoptct.rot.qasm.expand_custom, which would also expand ECR: it is not in the rot gate table)."""
@@ -260,6 +276,15 @@ def _expand(circ):
                 continue
             if ins.clbits or getattr(op, "condition", None) is not None or getattr(op, "blocks", None):
                 raise DenseRefused("unsupported instruction %s" % op.name)
+            # AUD8 H1-H4: a gate that carries its own matrix (UnitaryGate, PauliEvolutionGate, library composites, user classes with
+            # __array__) can differ from its definition; Qiskit's Operator uses the matrix. Expand only gates whose matrix IS their
+            # definition: plain gates without __array__, and the OpenQASM 2 reader's defined gates (their matrix is computed from it).
+            # Gates of qiskit.circuit.library.standard_gates (rzx, rxx, cu, ...) are expanded too: their definitions are exact
+            # identities of their matrices (no synthesis), so the bound is about the same mathematical gate.
+            mod = getattr(getattr(op, "base_class", type(op)), "__module__", "")
+            if (_has_own_matrix(op) and type(op) is not _qasm2_defined_gate()
+                    and not mod.startswith("qiskit.circuit.library.standard_gates")):
+                raise DenseRefused("gate with its own matrix (not expanded): %s" % op.name)
             d = getattr(op, "definition", None)
             if d is None:
                 raise DenseRefused("gate without definition: %s" % op.name)

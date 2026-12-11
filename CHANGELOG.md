@@ -21,7 +21,9 @@ the published 0.10.0.
 
 Found and fixed before any release (code that did not exist in 0.10.0): the hardware proof `proved-within-eps` trusted Qiskit's
 OpenQASM 2 exporter, which rounds angles within 1e-12 of a fraction of pi (U2-H1 / E6-H1: 2500 such angles, true distance 1.1e-9,
-label said <= 1e-9); `cxlower` set `optimal_line` for circuits with SWAP or non-neighbour CX (AUD7-H1); a `--blocks` stage after the
+label said <= 1e-9); the hardware proofs (dense and symbolic paths) replaced a gate that carries its own matrix (`UnitaryGate`,
+`PauliEvolutionGate`, ...) by its Qiskit definition, which can differ from that matrix (AUD8: `proved-within-eps` for a
+distance 6.8e-6 and 0.43) -- such circuits now get no rigorous label; `cxlower` set `optimal_line` for circuits with SWAP or non-neighbour CX (AUD7-H1); a `--blocks` stage after the
 D2 input guard started from the input instead of the folded text (fewer CX lost, no false label).
 
 ### Added

@@ -42,6 +42,14 @@ BASIS = ["u", "cx", "swap"]
 QCEC_SEED = 20261207   # fixed seed of the QCEC simulation checker (0 would mean: new random stimuli on every call)
 
 
+
+def _has_own_matrix(op):
+    """True if Qiskit can give this gate a matrix without its definition (__array__ or an own to_matrix): Operator uses that matrix."""
+    if hasattr(op, "__array__"):
+        return True
+    from qiskit.circuit import Gate
+    return getattr(type(op), "to_matrix", Gate.to_matrix) is not Gate.to_matrix
+
 def _unroll(circ):
     from qiskit import transpile
     return transpile(circ, basis_gates=BASIS, optimization_level=0)
@@ -223,6 +231,31 @@ def dense_label(logical, comp, init_map, final_map, eps=ROT_EPS, max_work=DENSE_
     return None
 
 
+def _own_matrix_gate(circ, depth=0):
+    """Name of the first gate (searched through definitions of plain gates) that carries its own matrix which may differ from its
+    definition -- UnitaryGate, PauliEvolutionGate, library composites, user classes with __array__ -- else None.  Gates of
+    qiskit.circuit.library.standard_gates and the OpenQASM 2 reader's defined gates (matrix computed from the definition) are fine."""
+    try:
+        from qiskit.qasm2.parse import _DefinedGate
+    except Exception:
+        _DefinedGate = None
+    if depth > 64:
+        return "nested too deep"
+    for ins in circ.data:
+        op = ins.operation
+        mod = getattr(getattr(op, "base_class", type(op)), "__module__", "")
+        if mod.startswith("qiskit.circuit.library.standard_gates") or op.name in ("measure", "barrier", "delay", "reset"):
+            continue
+        if _has_own_matrix(op) and type(op) is not _DefinedGate:
+            return op.name
+        d = getattr(op, "definition", None)
+        if d is not None:
+            r = _own_matrix_gate(d, depth + 1)
+            if r:
+                return r
+    return None
+
+
 def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.0, numeric_fallback=True,
                   max_numeric_qubits=24, rigorous=True, dense_work=DENSE_WORK, info=None):
     """-> (True | False | None, label).  See the module doc for the labels.  ``rigorous``: first the rigorous provers --
@@ -237,6 +270,11 @@ def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.
     verdict = None
     if info is None:
         info = {}
+    if rigorous:
+        bad = _own_matrix_gate(logical) or _own_matrix_gate(comp)
+        if bad:                      # AUD8: such a gate's matrix (what Qiskit's Operator uses) can differ from its definition
+            info["rigorous_refused"] = "gate with its own matrix: %s" % bad
+            rigorous = False
     if rigorous:
         d = {}
         lab = dense_label(logical, comp, init_map, final_map, max_work=dense_work, info=d)
