@@ -407,10 +407,18 @@ def schedule_text(base_text, ver3):
 def count_text(text):
     """(CX, depth) of a QASM text in ONE basis: Qiskit transpile to ['cx', 'u'] at optimization_level 0 (swap = 3 CX, every
     single-qubit gate = one layer).  Same counting for the input and the output."""
-    from qiskit import transpile
-    from .blocks import read_text
-    q = transpile(read_text(text), basis_gates=['cx', 'u'], optimization_level=0)
-    return q.count_ops().get('cx', 0), q.depth()
+    r = _COUNT.get(text)
+    if r is None:                # S7: a pure function of the text, asked for several times per run (parsing dominates)
+        from qiskit import transpile
+        from .blocks import read_text
+        q = transpile(read_text(text), basis_gates=['cx', 'u'], optimization_level=0)
+        if len(_COUNT) >= 8:
+            _COUNT.clear()
+        r = _COUNT[text] = (q.count_ops().get('cx', 0), q.depth())
+    return r
+
+
+_COUNT = {}
 
 
 def input_guard(text, out_text, rep, objective, cx_key):

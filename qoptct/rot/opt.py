@@ -196,6 +196,9 @@ def _synth(n, rows, terms, order, cost0, rng, tries):
     return best
 
 
+LOCAL = True            # tests switch it off to compare with the whole-register synthesis
+
+
 def cx_pass(n, prims, seed=0, tries=6, work=5e7, budget=300.0, min_gain=1):
     """-> (new prims, info).  `work` is a deterministic budget (about terms*wires*tries per block; the result does not
     depend on the machine speed); `budget` is only an emergency wall-clock cap in seconds."""
@@ -214,7 +217,19 @@ def cx_pass(n, prims, seed=0, tries=6, work=5e7, budget=300.0, min_gain=1):
             out.extend(b)
             return
         info['blocks'] += 1
-        rows, terms, order, cost0 = _block_terms(n, b)
+        # S7: the block is synthesised on the wires it touches (renumbered in increasing order).  GraySynth, the Gaussian
+        # tail and the greedy path never pick an idle wire (its count is 0 / its gain is negative) and draw the same random
+        # numbers, so the result is the one of the whole register (compared in tests/test_rot_s7_speed.py); their cost
+        # grows with the square of the register.  The work budget keeps counting the whole register.
+        ws = sorted({w for p in b if p[0] != 'gph' for w in (p[1] if p[0] == 'ph' else p[1:3])}) if LOCAL else []
+        loc = 0 < len(ws) < n
+        if loc:
+            fw = {w: i for i, w in enumerate(ws)}
+            b2 = [(p[0], tuple(fw[w] for w in p[1]), p[2]) if p[0] == 'ph' else p if p[0] == 'gph' else (p[0], fw[p[1]], fw[p[2]])
+                  for p in b]
+            rows, terms, order, cost0 = _block_terms(len(ws), b2)
+        else:
+            rows, terms, order, cost0 = _block_terms(n, b)
         if cost0 < 2 or len(order) > 4000:
             out.extend(b)
             return
@@ -224,7 +239,9 @@ def cx_pass(n, prims, seed=0, tries=6, work=5e7, budget=300.0, min_gain=1):
             out.extend(b)
             return
         left[0] -= need
-        r = _synth(n, rows, terms, order, cost0, rng, tries)
+        r = _synth(len(ws) if loc else n, rows, terms, order, cost0, rng, tries)
+        if loc and r is not None:
+            r = (r[0], [(p[0], (ws[p[1][0]],), p[2]) if p[0] == 'ph' else (p[0], ws[p[1]], ws[p[2]]) for p in r[1]])
         if r is not None and len(r[0]) <= cost0 - min_gain:
             out.extend(r[1])
             gp = [p for p in b if p[0] == 'gph']

@@ -283,13 +283,30 @@ def scan_angles(text):
 
 
 # ============================================================================================ 2. the standard reading
+_Q3 = {}
+
+
+def loads3(text):
+    """qiskit.qasm3.loads(text), memoised on the exact text (S7: the same input / output text is parsed by the standard
+    reader check and again for counting; the ANTLR parse takes seconds on thousands of lines).  Every call returns its
+    own copy; a failure is never stored."""
+    from qiskit import qasm3
+    qc = _Q3.get(text)
+    if qc is None:
+        qc = qasm3.loads(text)
+        if len(_Q3) >= 4:
+            _Q3.clear()
+        _Q3[text] = qc
+    return qc.copy()
+
+
 def qiskit_read(text):
     """OpenQASM 2 / 3 text -> (QuantumCircuit, reader name).  Raises whatever Qiskit raises."""
     import qiskit
     from qiskit import qasm2, qasm3
     head = strip_comments(text).lstrip()
     if head.startswith('OPENQASM 3'):
-        return qasm3.loads(text), 'qiskit.qasm3 (qiskit %s)' % qiskit.__version__
+        return loads3(text), 'qiskit.qasm3 (qiskit %s)' % qiskit.__version__
     return (qasm2.loads(text, include_path=qasm2.LEGACY_INCLUDE_PATH,
                         custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS),
             'qiskit.qasm2 legacy qelib1 (qiskit %s)' % qiskit.__version__)
