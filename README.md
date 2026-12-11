@@ -44,7 +44,7 @@ pip install "qoptct[qcec]"      # + MQT QCEC, used as an additional check for co
 ```
 
 Dependencies: numpy, qiskit >= 2.0, pyzx, qiskit-qasm3-import. The command `qoptct optimize` for OpenQASM files, the
-Python function `optimize` for circuits and the options `--target` / `--coupling-map` are new in 0.11.0 (2026-12-11).
+Python function `optimize` for circuits and the options `--target` / `--coupling-map` are new in 0.11 (0.11.1: 2026-12-11).
 What changed, and which labels of 0.10.0 were wrong, is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Three ways to use it
