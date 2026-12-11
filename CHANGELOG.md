@@ -2,6 +2,21 @@
 
 Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.8.0; 0.5.0 to 0.7.0 were not released separately.
 
+## Unreleased (for 0.11.1)
+
+### Security-relevant fixes for 0.11.0 (read this first)
+
+In plain words: the published 0.11.0 could print "proved" for a result that is not equal to the input in the two cases below.
+Both were found by an independent audit after the release (AUD9) and reproduced on the published 0.11.0.
+
+| id | what 0.11.0 did | who is affected | now |
+|---|---|---|---|
+| AUD9-H1 | `qoptct.optimize(QuantumCircuit)` (also `QoptEasyPass`, `qoptct.easy.pass_manager()`, the init plugin `qoptct_easy`, with and without a target) and `qoptct optimize FILE --target` replaced a gate that carries its own matrix by its Qiskit definition before the provers. Qiskit computes with the matrix, and the definition can differ from it: `PROVED-WITHIN-EPS` (bound 1e-9) at a true distance of 6.8e-6 (`qc.unitary` near CX), 0.43 (`PauliEvolutionGate`), 1.6e-7 (OpenQASM 3 `pow(0.9999999) @ swap` with `--target`), and `PROVED` at 5e-9 (a matrix that is not exactly unitary) | Users of the new entry point with circuits that contain `qc.unitary(...)` / `UnitaryGate`, `PauliEvolutionGate`, a gate class with its own `__array__` / `to_matrix`, or OpenQASM 3 files with `pow(...) @` read with `--target`. Circuits of standard gates and user gates that only have a definition are not affected | Such a circuit is refused with a clear error before anything is replaced (`EasyError`, exit code 2, nothing written); the pass and the plugin return the circuit untouched. One shared function (`qoptct.rot.qasm.own_matrix_gate`) decides for `optimize`, `qoptct hw`, the hardware provers and `expand_custom` itself. To optimize anyway: `qc.decompose()` first -- the proof is then about the decomposed circuit, which may differ from the matrix gate |
+| AUD9-H2 | `qoptct optimize --target ... -o FILE` and `qoptct hw -o FILE.qasm` wrote the file with `qiskit.qasm3.dumps`, which prints every angle within 1e-9 of a fraction of pi as that fraction. The label was about the circuit in memory, the file was another circuit: 8 angles `pi/4 + 9e-10` gave a file 3.6e-9 away under "proved within 1e-9" (about 4.5e-10 per such angle) | Users who take the written OpenQASM 3 file of a chip compilation whose angles lie within 1e-9 of a fraction of pi without being that fraction. The Python result (the circuit object) and `.qpy` output were not affected | The file is read back by Qiskit and must be the verified circuit instruction for instruction with every angle bit for bit (`qoptct.hw.exactfile`); if Qiskit's exporter text is not, the angles are written digit for digit and read back again; if no exact file can be made nothing is written (exit code 2 / 3). The summary and the report say how the file was written (`output_file`) |
+
+Also stricter: `qoptct check` on a file that Qiskit reads with such a gate gives no walk bound (`expand_custom` refuses), and
+`qoptct.hw.formal.rot_proof` refuses such circuits on a direct call too. Tests: `tests/test_fix9.py`.
+
 ## 0.11.0 — 2026-12-11
 
 Published so far: 0.8.0 (2026-11-24) and 0.10.0 (2026-12-07), both on PyPI.

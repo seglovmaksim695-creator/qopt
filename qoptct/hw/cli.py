@@ -137,6 +137,15 @@ def main_hw(argv=None):
     except Exception as e:
         print(f"error: cannot read {a.input}: {type(e).__name__}: {e}", file=sys.stderr)
         return 3
+    from .formal import own_matrix_gate
+    bad = own_matrix_gate(qc)        # FIX9 (AUD9-H1): the same shared check as in `qoptct optimize`
+    if bad:
+        why = (f"the circuit has a gate that carries its own matrix ({bad}): Qiskit computes with that matrix and its definition "
+               "may differ from it, so no rigorous proof is possible")
+        if a.require_proof:
+            print(f"error: {why}; --require-proof cannot be met (write the gate out with standard gates)", file=sys.stderr)
+            return 3
+        print(f"note: {why}; only the labels checked-qcec / checked-numeric are possible", file=sys.stderr)
     from .compiler import compile_hw
     from .device import Device
     try:
@@ -173,9 +182,17 @@ def main_hw(argv=None):
             with open(a.output, "wb") as f:
                 qpy.dump(out, f)
         else:
-            from qiskit import qasm3
+            # FIX9 (AUD9-H2): Qiskit's exporter rounds angles within 1e-9 of a fraction of pi; the file must be the verified circuit
+            from .exactfile import ExactFileError, exact_qasm3
+            try:
+                text, writer = exact_qasm3(out)
+            except ExactFileError as e:
+                print(f"error: the result cannot be written as an OpenQASM 3 file that is exactly the verified circuit: {e}; "
+                      "nothing was written (a .qpy output keeps the circuit exactly)", file=sys.stderr)
+                return 3
             with open(a.output, "w") as f:
-                f.write(qasm3.dumps(out))
+                f.write(text)
+            print(f"output file: read back by Qiskit, the same instructions as the verified circuit bit for bit (written by {writer})")
     if a.report:
         rep = {"backend": dev.name, "input": a.input, "selected": r.strategy, "verified": r.verified, "verification": r.verification,
                "mode": r.mode, "reproducible": r.reproducible,

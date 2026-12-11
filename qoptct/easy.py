@@ -141,6 +141,8 @@ def _summary(r):
         L.append('  cross-check  : %s' % cc.get('text'))
     for n in r.get('notes') or []:
         L.append('  note         : %s' % n)
+    if r.get('output_file'):
+        L.append('  output file  : %s' % r['output_file'])
     if r.get('mode') == 'hw' and r.get('init_map') is not None:
         L.append('  layout       : logical qubit i starts on physical qubit init_map[i] and is read out on final_map[i]')
         L.append('                 init_map  = %s' % r['init_map'])
@@ -187,6 +189,11 @@ def _friendly(e, text=''):
     if 'opaque' in low:
         return EasyError('the circuit uses an opaque gate (a gate without a definition): ' + msg,
                          'qoptct cannot know what an opaque gate does; give it a body: `gate name a { ... }`')
+    if 'gate with its own matrix' in low:
+        return EasyError('the circuit has a gate that carries its own matrix; nothing can be proved about it here: ' + msg,
+                         'Qiskit computes with the matrix of such a gate and its definition may differ from that matrix; '
+                         'write the gate out with standard gates (in Qiskit: qc.decompose(); the proof is then about the '
+                         'decomposed circuit)', code=EXIT_NOT_PROVED)
     if 'unsupported gate' in low or 'not supported by qoptct.rot' in low or 'without definition' in low:
         return EasyError('the circuit uses a gate that is neither a standard gate nor defined in the file: ' + msg,
                          'define it in the file (`gate name(params) qubits { ... }`), or in Qiskit give the gate a '
@@ -613,6 +620,23 @@ def _resolve_device(target, coupling_map):
                         '(`qoptct optimize --list-targets`); or a shape: line:N, ring:N, grid:RxC, heavyhex:D, full:N') from None
 
 
+def _refuse_own_matrix(qc, from_file=False):
+    """FIX9 (AUD9-H1): EasyError if the circuit has a gate that carries its own matrix (qoptct.rot.qasm.own_matrix_gate, the one
+    shared function).  Must be called BEFORE anything replaces gates by their definitions (expand_custom, exact_text)."""
+    from .rot.qasm import own_matrix_gate
+    bad = own_matrix_gate(qc)
+    if not bad:
+        return
+    how = ('write the gate out with standard gates in the file (for `pow(x) @ gate` or a matrix gate: the gates you mean)'
+           if from_file else
+           'you can optimize the decomposed circuit instead: qc.decompose() (repeat until no such gate is left); the proof is '
+           'then about the decomposed circuit, which may differ from the matrix gate you started with')
+    raise EasyError('the circuit has a gate that carries its own matrix (%s); nothing can be proved about it here' % bad,
+                    'Qiskit computes with the matrix of such a gate (UnitaryGate, PauliEvolutionGate, `pow(x) @ gate` in '
+                    'OpenQASM 3, a class with its own to_matrix), and its definition -- the only thing qoptct could read -- '
+                    'may differ from that matrix, so no "proved" label would be honest; ' + how, code=EXIT_NOT_PROVED)
+
+
 def _strip_final_measurements(qc):
     """-> (unitary circuit without barriers on one flat register, [(qubit, clbit)] final measurements, clbit count).
     EasyError for a measurement that is not final and for reset / classical control."""
@@ -645,6 +669,7 @@ def _optimize_hw(qc, target, coupling_map, effort='default', require_proof=False
     """Logical QuantumCircuit (class-checked, unitary + final measurements) -> (compiled circuit on physical qubits, Report)."""
     from .hw.compiler import compile_hw
     t0 = time.time()
+    _refuse_own_matrix(qc)
     dev, desc, obj, model = _resolve_device(target, coupling_map)
     logical, meas, ncl = _strip_final_measurements(qc)
     if logical.num_qubits > dev.n:
@@ -782,6 +807,7 @@ def optimize(circuit, *, target=None, coupling_map=None, eps='1e-9', effort='def
         if qc.size() > max_gates:
             raise EasyError('the circuit is too large for the default limits: %d gates (limit %d)' % (qc.size(), max_gates),
                             'raise the limit with max_gates=N; expect minutes to hours')
+        _refuse_own_matrix(qc)              # FIX9: before expand_custom / exact_text, for both routes
         if hw:
             from .rot.circuit import Unsupported
             from .rot.qasm import expand_custom
@@ -831,6 +857,7 @@ def optimize(circuit, *, target=None, coupling_map=None, eps='1e-9', effort='def
         if qc.size() > max_gates:
             raise EasyError('the circuit is too large for the default limits: %d gates (limit %d)' % (qc.size(), max_gates),
                             'raise the limit with --max-gates N')
+        _refuse_own_matrix(qc, from_file=True)      # FIX9: before expand_custom
         from .rot.circuit import Unsupported
         from .rot.qasm import expand_custom
         try:
@@ -935,7 +962,8 @@ Optimize a quantum circuit and say honestly how the result was checked.
 INPUT   OpenQASM 2 or 3 file with any standard gates, final measurements allowed.
         (A Feynman .qc file selects the classic Clifford+T optimizer with its own options, listed at the end.)
 OUTPUT  OpenQASM file. Without --target: same OpenQASM version as the input; if nothing proved is better, the input
-        is written back byte for byte. With --target: OpenQASM 3 on the physical qubits of the chip.
+        is written back byte for byte. With --target: OpenQASM 3 on the physical qubits of the chip; the file is read back
+        and must be the verified circuit with every angle bit for bit, else nothing is written (exit code 2).
 
 options:
   -o, --output FILE     where to write the result (without it only the summary is printed)
@@ -1081,8 +1109,17 @@ def main(argv=None):
     rep['input_name'] = a.input
     if a.output:
         if hw:
-            from qiskit import qasm3
-            data = qasm3.dumps(out)
+            # FIX9 (AUD9-H2): the file must be the verified circuit; Qiskit's exporter rounds angles near fractions of pi
+            from .hw.exactfile import ExactFileError, exact_qasm3
+            try:
+                data, writer = exact_qasm3(out)
+            except ExactFileError as e:
+                print('error: ' + str(EasyError('the result cannot be written as an OpenQASM 3 file that is exactly the '
+                                                'verified circuit: %s' % e, 'nothing was written; from Python, '
+                                                'qoptct.optimize(...) returns the circuit object itself')), file=sys.stderr)
+                return EXIT_NOT_PROVED
+            rep['output_file'] = ('read back by Qiskit: the same instructions as the verified circuit, every angle bit for bit '
+                                  '(written by %s)' % writer)
         else:
             data = out
         with open(a.output, 'w', encoding='utf-8') as fh:

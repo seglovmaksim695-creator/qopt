@@ -44,11 +44,10 @@ QCEC_SEED = 20261207   # fixed seed of the QCEC simulation checker (0 would mean
 
 
 def _has_own_matrix(op):
-    """True if Qiskit can give this gate a matrix without its definition (__array__ or an own to_matrix): Operator uses that matrix."""
-    if hasattr(op, "__array__"):
-        return True
-    from qiskit.circuit import Gate
-    return getattr(type(op), "to_matrix", Gate.to_matrix) is not Gate.to_matrix
+    """See qoptct.rot.qasm.has_own_matrix (the one shared definition)."""
+    from ..rot.qasm import has_own_matrix
+    return has_own_matrix(op)
+
 
 def _unroll(circ):
     from qiskit import transpile
@@ -172,6 +171,11 @@ def rot_proof(logical, comp, init_map, final_map, eps=ROT_EPS, budget=ROT_BUDGET
     | None (no proof: the caller falls back to QCEC / numbers).  Never answers "not equivalent"."""
     n = logical.num_qubits
     try:
+        bad = own_matrix_gate(logical) or own_matrix_gate(comp)
+        if bad:                      # FIX9: also for a direct call (verify_formal refuses before it gets here)
+            if info is not None:
+                info["rot_error"] = "gate with its own matrix: %s" % bad
+            return None
         order, _ = _compact(comp, list(init_map), list(final_map))
         k = len(order)
         if k < n or k > ROT_MAX_K and k != n:
@@ -231,29 +235,14 @@ def dense_label(logical, comp, init_map, final_map, eps=ROT_EPS, max_work=DENSE_
     return None
 
 
-def _own_matrix_gate(circ, depth=0):
-    """Name of the first gate (searched through definitions of plain gates) that carries its own matrix which may differ from its
-    definition -- UnitaryGate, PauliEvolutionGate, library composites, user classes with __array__ -- else None.  Gates of
-    qiskit.circuit.library.standard_gates and the OpenQASM 2 reader's defined gates (matrix computed from the definition) are fine."""
-    try:
-        from qiskit.qasm2.parse import _DefinedGate
-    except Exception:
-        _DefinedGate = None
-    if depth > 64:
-        return "nested too deep"
-    for ins in circ.data:
-        op = ins.operation
-        mod = getattr(getattr(op, "base_class", type(op)), "__module__", "")
-        if mod.startswith("qiskit.circuit.library.standard_gates") or op.name in ("measure", "barrier", "delay", "reset"):
-            continue
-        if _has_own_matrix(op) and type(op) is not _DefinedGate:
-            return op.name
-        d = getattr(op, "definition", None)
-        if d is not None:
-            r = _own_matrix_gate(d, depth + 1)
-            if r:
-                return r
-    return None
+def own_matrix_gate(circ):
+    """Name of the first gate of `circ` that carries its own matrix which may differ from its definition, else None.
+    The one shared function (qoptct.rot.qasm.own_matrix_gate) used by verify_formal, rot_proof, qoptct.easy and `qoptct hw`."""
+    from ..rot.qasm import own_matrix_gate as f
+    return f(circ)
+
+
+_own_matrix_gate = own_matrix_gate
 
 
 def verify_formal(logical, comp, init_map, final_map, max_qubits=12, timeout=60.0, numeric_fallback=True,
