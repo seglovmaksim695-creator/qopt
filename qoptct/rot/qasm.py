@@ -1136,14 +1136,82 @@ def _special_kind(op):
 _QK_SPECIAL = {}
 
 
+def is_standard_gate_class(op):
+    """True if the class of `op` is exactly a class of qiskit.circuit.library.standard_gates (the class object found in that
+    module under its own name, not merely a class that names the module)."""
+    import sys
+    cls = getattr(op, 'base_class', type(op))
+    mod = getattr(cls, '__module__', None) or ''
+    if not mod.startswith('qiskit.circuit.library.standard_gates'):
+        return False
+    return getattr(sys.modules.get(mod), getattr(cls, '__name__', ''), None) is cls
+
+
+def has_own_matrix(op):
+    """True if Qiskit can give this instruction a matrix without its definition (__array__, or a to_matrix of its own):
+    qiskit.quantum_info.Operator then uses that matrix, not the definition."""
+    if hasattr(op, '__array__'):
+        return True
+    from qiskit.circuit import Gate
+    return getattr(type(op), 'to_matrix', Gate.to_matrix) is not Gate.to_matrix
+
+
+def own_matrix_gate(circ, depth=0):
+    """Name of the first instruction of `circ` -- searched through the definitions of plain gates, the base gates of controlled /
+    annotated gates and the blocks of control flow -- that carries its OWN MATRIX, which may differ from its definition:
+    UnitaryGate, PauliEvolutionGate, `pow(x) @ gate` of OpenQASM 3 (read by Qiskit as a UnitaryGate), library composites, user
+    classes with __array__ / to_matrix.  None if there is none.  Qiskit computes with the matrix of such a gate, so a proof
+    about its definition is not a proof about the circuit (AUD8, AUD9-H1): no caller may replace such a gate by its definition
+    and then hand out a rigorous label.  Fine (their matrix is their definition up to rounding of about 1e-15): the classes of
+    qiskit.circuit.library.standard_gates and the gates defined in an OpenQASM 2 file (the reader computes their matrix from the
+    definition).  barrier / measure / reset / delay are recognised by exact class, never by name.  Anything that cannot be
+    inspected counts as such a gate."""
+    try:
+        from qiskit.qasm2.parse import _DefinedGate
+    except Exception:
+        _DefinedGate = None
+    if depth > 64:
+        return 'nested too deep'
+    for ins in circ.data:
+        op = ins.operation
+        try:
+            if _special_kind(op) is not None or is_standard_gate_class(op):
+                continue
+            if has_own_matrix(op) and (_DefinedGate is None or type(op) is not _DefinedGate):
+                return str(op.name)
+            subs = []
+            for attr in ('base_gate', 'base_op'):
+                b = getattr(op, attr, None)
+                if b is not None:
+                    from qiskit import QuantumCircuit
+                    w = QuantumCircuit(b.num_qubits, getattr(b, 'num_clbits', 0))
+                    w.append(b, list(range(b.num_qubits)), list(range(getattr(b, 'num_clbits', 0))))
+                    subs.append(w)
+            subs.extend(getattr(op, 'blocks', None) or ())
+            d = getattr(op, 'definition', None)
+            if d is not None:
+                subs.append(d)
+        except Exception:
+            return str(getattr(op, 'name', '?'))
+        for s in subs:
+            r = own_matrix_gate(s, depth + 1)
+            if r:
+                return r
+    return None
+
+
 def expand_custom(qc):
     """qc with every non-library instruction (user Gate, any gate that is not an exact library class) replaced by its
     Qiskit definition, recursively down to library classes; qc itself if nothing to expand.  An instruction that
-    cannot be expanded (no definition, condition, classical bits, control flow) -> Unsupported."""
+    cannot be expanded (no definition, condition, classical bits, control flow) -> Unsupported.  FIX9 (AUD9-H1): a gate
+    that carries its own matrix (own_matrix_gate) is never replaced by its definition -> Unsupported."""
     def std(op):
         return _special_kind(op) is not None or std_name(op) is not None
     if all(std(i.operation) for i in qc.data):
         return qc
+    bad = own_matrix_gate(qc)
+    if bad:
+        raise Unsupported('gate with its own matrix (its definition may differ from the matrix): %s' % bad)
     out = qc.copy_empty_like()
 
     def walk(circ, qmap, cmap, depth):

@@ -167,6 +167,10 @@ commands, were accepted after an independent recount of a sample, and the raw ta
 * **Time.** With the default effort, on 38 circuits up to 10 qubits: median 36 s, longest 11 minutes (a busy machine);
   `--effort fast` takes seconds; `--effort max` and circuits above 20 qubits can take many minutes. With the default effort the result for a
   small rotation circuit can differ between runs on a loaded machine, because one of the searches has a time budget.
+* **Gates with their own matrix are refused.** `qc.unitary(...)` / `UnitaryGate`, `PauliEvolutionGate`, a gate class with its
+  own `to_matrix`, and OpenQASM 3 `pow(x) @ gate` (with `--target`) carry a matrix, and Qiskit computes with that matrix; the
+  definition of such a gate -- all that `optimize` could read -- may differ from it. `optimize` stops with an error instead of
+  proving something about the definition. You can optimize `qc.decompose()`; the proof is then about the decomposed circuit.
 * **Gates.** `rccx`, `c3sqrtx` and other gates outside the table of the rotation optimizer are refused with a message
   (2 of 40 test circuits); decompose them first.
 * **What is supported.** Unitary circuits of standard gates with final measurements. Mid-circuit measurements, resets
