@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qoptct 0.10.0 (project "qopt") -- verified Clifford+T circuit optimizer.
+"""qoptct 0.11.0 (project "qopt") -- verified Clifford+T circuit optimizer.
 Install: pip install qoptct  (neural mode --net: pip install "qoptct[net]"). Python: import qoptct.
 
   qoptct optimize IN.qasm [-o OUT.qasm] [--target ibm_torino | --coupling-map 0-1,1-2] [--effort fast|default|max]
@@ -102,7 +102,7 @@ def limited(seconds, fn, *a):
 from pathlib import Path
 from qoptct.qsource import QasmText
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 TORCH_MSG = ('the neural mode (--net / net=True) needs PyTorch, which is an optional dependency of qoptct.\n'
              'Install it with:  pip install "qoptct[net]"   (or: pip install torch)')
 

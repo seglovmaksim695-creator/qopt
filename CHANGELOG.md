@@ -2,9 +2,48 @@
 
 Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.8.0; 0.5.0 to 0.7.0 were not released separately.
 
-## Unreleased (development after 0.10.0)
+## 0.11.0 — 2026-12-11
 
-### One command, one function (branch u2)
+Published so far: 0.8.0 (2026-11-24) and 0.10.0 (2026-12-07), both on PyPI.
+
+### Security-relevant fixes for 0.10.0 (read this first)
+
+In plain words: in the two cases below the published 0.10.0 gave a verification label for a circuit that is not the circuit of the
+file. Both need a hand-written OpenQASM 2 file that gives a name of Qiskit's `qelib1.inc` its own, different definition
+(for example `gate sxdg a { h a; }`); Qiskit's legacy reader ignores that definition, our reader follows the file. Ordinary files
+from Qiskit or the benchmark sets are not known to be affected. Both were found by our own work after the release and reproduced on
+the published 0.10.0.
+
+| id | what 0.10.0 did | who is affected | now |
+|---|---|---|---|
+| T1-H1 | `qoptct rot optimize --blocks` certified the block re-synthesis against Qiskit's reading of the INPUT even when our reader disagreed: `PROVED-WITHIN-EPS` for 4 of 6 such files, distance to the file's circuit 0.2 to 1.9 | Users of `rot optimize --blocks` on files that re-define a `qelib1.inc` name with another meaning | The certified stages start from the input only if both readers agree on it; otherwise nothing is proved |
+| U2-H2 | `qoptct hw FILE` compiled Qiskit's reading of such a file and labelled the result `checked-qcec` (distance to the file's circuit up to 1.41) | Users of `qoptct hw` with such files | The file is accepted only if both readers agree on the whole circuit; otherwise an error, exit code 3, nothing written |
+
+Found and fixed before any release (code that did not exist in 0.10.0): the hardware proof `proved-within-eps` trusted Qiskit's
+OpenQASM 2 exporter, which rounds angles within 1e-12 of a fraction of pi (U2-H1 / E6-H1: 2500 such angles, true distance 1.1e-9,
+label said <= 1e-9); `cxlower` set `optimal_line` for circuits with SWAP or non-neighbour CX (AUD7-H1); a `--blocks` stage after the
+D2 input guard started from the input instead of the folded text (fewer CX lost, no false label).
+
+### Added
+* `qoptct optimize in.qasm -o out.qasm [--target CHIP | --coupling-map MAP]` and `from qoptct import optimize` (see below, branch u2).
+* `rot optimize --best`: certified 2-qubit and 3-qubit block re-synthesis (rigorous 4x4 / 8x8 certificates) and re-optimization to a
+  fixed point, CX cancellation through commuting gates, 1-qubit runs merged; never more CX than `--blocks`; `--trade-depth` to trade CX
+  for depth. On 84 benchmark circuits whose outputs were all checked independently: CX 2875 (TKET 3938, Qiskit O3 3984), depth 2511.
+* Depth: `--objective cx|depth|balanced`, native rx/ry/sx writing, commutation scheduling checked by exact Qiskit classes; an input
+  guard returns the input when the result is not better.
+* `rot pauli`: default mode `auto` never returns a circuit deeper than the input (layered synthesis only when needed); `--fast` with a
+  work budget; 2-22 times faster (qaoa_100: 49 min -> 2 min); results no longer depend on machine load.
+* `qoptct check`: skeleton walk with rigorous 4x4 block bounds in operator norm (PROVED-WITHIN-EPS for Qiskit O2/O3 outputs of any size),
+  REFUTED with a rigorous lower bound > max(1e-6, eps) (projected lower bounds for QFT-like circuits), one-pass Pauli-frame normal form
+  for 20-100 qubits, tiny-angle ladder in bound mode. Finding: Qiskit 2.6 O2/O3 drops controlled phases with angle <= pi/2^15
+  (ConsolidateBlocks + UnitarySynthesis); the result differs from the input by about 1e-4 on QFT/QPE circuits (proved).
+* `qoptct.rot.cxlower`: rigorous lower bounds on the number of 2-qubit gates of local*Clifford*local circuits.
+* Hardware mode: comparison on six IBM chip models with noisy simulation; proofs on ECR / CZ / CX chips (symbolic exact path, and a
+  dense path that computes in floating point with an a-priori rigorous rounding bound).
+
+### Details: one command, one function and the hardware-label fixes (branch u2)
+
+#### One command, one function
 
 * `qoptct optimize in.qasm -o out.qasm [--target CHIP | --coupling-map MAP]`: one command for OpenQASM 2 / 3 files with any
   standard gates. It chooses among the proved routes (`rot optimize --best`, `rot pauli` for small rotation circuits, `hw` for a
@@ -16,7 +55,7 @@ Versions 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are published together as one release, 0.
   too large inputs, unknown targets; `qoptct optimize --help`.
 * README rewritten around this entry point; the former README is `docs/REFERENCE.md`. Notebooks in `docs/notebooks/`.
 
-### Fixes of wrong labels in the hardware mode (found while building the above; U2-H2 is in the file reader of the released 0.10.0 too)
+#### Fixes of wrong labels in the hardware mode (found while building the above; U2-H2 is in the file reader of the released 0.10.0 too)
 
 | id | what happened | who is affected | now |
 |---|---|---|---|
