@@ -13,29 +13,34 @@ jobs:
   pytest:
     name: pytest (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python: ["3.12"]
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Build the wheel
         run: |
           python -m pip install --upgrade pip build
           python -m build --wheel
-      - name: Install the wheel (without torch) and pytest
-        run: python -m pip install dist/*.whl pytest qiskit-qasm3-import
-      - name: Run the tests against the installed package
+      - name: Install the wheel with the test and hw extras (without torch)
+        run: python -m pip install "$(ls dist/*.whl)[test,hw]"
+      - name: Run the fast tests against the installed package
         env:
           OMP_NUM_THREADS: "1"
         run: |
           mv qoptct qoptct_src   # make sure the tests import the installed package, not the source tree
-          pytest -q -rs -m "not slow" tests   # slow end-to-end tests: run locally with pytest -q tests
+          # Tests that need an optional package (z3, qualtran, projectq, mqt.qcec) skip with a reason (-rs).
+          # Tests measured at >= 4 s are marked `slow` (tests/slow_tests.txt) and are deselected here;
+          # run everything locally with `pytest -q tests`, or in CI with the manual workflow "tests-slow".
+          pytest -q -rs -m "not slow" --durations=15 tests
           mv qoptct_src qoptct
       - name: Command line smoke test
         run: |
@@ -43,3 +48,31 @@ jobs:
           qoptct optimize bench_qc/tof_3.qc -o tof_3_opt.qc
           qoptct optimize bench_qc/tof_3.qc -o tof_3_t.qasm --mode t --clean --sel-sec 10
           qoptct prove tof_3_t.qasm bench_qc/tof_3.qc --clean   # exit code 0 = PROVED
+
+  # macOS arm64 runners are often not available ("The job was not acquired by Runner of type hosted", 15 min
+  # timeout in runs 45415021193 and 47891871178); that is a GitHub capacity problem, not a test failure, so this
+  # job must not make the whole workflow red.  Ubuntu above is the gate.
+  pytest-macos:
+    name: pytest (macos-latest, Python 3.12, informational)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Build and install the wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --wheel
+          python -m pip install "$(ls dist/*.whl)[test,hw]"
+      - name: Run the fast tests against the installed package
+        env:
+          OMP_NUM_THREADS: "1"
+        run: |
+          mv qoptct qoptct_src
+          pytest -q -rs -m "not slow" --durations=15 tests
+          mv qoptct_src qoptct

@@ -1,0 +1,32 @@
+name: tests-slow
+
+# Manual only: the whole test set including the tests marked `slow` (about 30 minutes).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest-all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Build and install the wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --wheel
+          python -m pip install "$(ls dist/*.whl)[test,hw]"
+      - name: Run all tests against the installed package
+        env:
+          OMP_NUM_THREADS: "1"
+        run: |
+          mv qoptct qoptct_src
+          pytest -q -rs --durations=30 tests
+          mv qoptct_src qoptct

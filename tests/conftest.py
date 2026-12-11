@@ -13,3 +13,16 @@ if not os.environ.get("QOPT_BENCH"):
     if _qc.is_dir():
         (_root / "std").symlink_to(_qc, target_is_directory=True)
     os.environ["QOPT_BENCH"] = str(_root)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Mark the tests listed in tests/slow_tests.txt (measured >= 4 s each) as `slow`, so that CI can run the fast
+    set (`pytest -m "not slow"`).  Nothing is skipped silently: the full set runs with a plain `pytest -q tests`."""
+    import pytest
+    path = pathlib.Path(__file__).with_name("slow_tests.txt")
+    if not path.is_file():
+        return
+    slow = {ln.strip() for ln in path.read_text().splitlines() if ln.strip() and not ln.startswith("#")}
+    for item in items:
+        if item.nodeid in slow:
+            item.add_marker(pytest.mark.slow)

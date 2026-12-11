@@ -16,3 +16,4 @@ include results/dyadic/*.json results/auto/*.json results/projectq/*.json
 recursive-include results/loop *.json *.jsonl *.md *.qasm
 include scripts/build_*_registry.py scripts/dyadic_runs.py scripts/projectq_dyadic_runs.py
 include docs/FOREIGN.md docs/QISKIT.md docs/PROJECTQ.md docs/DYADIC.md docs/AUTO.md docs/LOOP.md
+include tests/slow_tests.txt

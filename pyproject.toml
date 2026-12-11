@@ -16,6 +16,7 @@ dependencies = [
     "numpy>=2.0",
     "qiskit>=2.0",
     "pyzx>=0.10",
+    "sympy>=1.12",                # qoptct.rot reads Qiskit parameter expressions through sympy; Qiskit 2.x no longer pulls it in (CI clean-install finding)
     "qiskit-qasm3-import>=0.5",   # the standard reader of OpenQASM 3: without it `rot` cannot PROVE OpenQASM 3 files (U1 clean-install finding)
 ]
 keywords = ["quantum computing", "circuit optimization", "Clifford+T", "T-count", "CNOT count", "verification", "qiskit", "transpiler plugin"]
@@ -47,7 +48,7 @@ dyn = ["qiskit-ibm-runtime>=0.40", "qiskit-aer>=0.17"]
 z3 = ["z3-solver>=4.12"]
 qualtran = ["qualtran==0.7.0", "z3-solver>=4.12"]
 projectq = ["projectq==0.8.0"]
-test = ["pytest>=8", "qiskit-qasm3-import>=0.5"]
+test = ["pytest>=8", "qiskit-qasm3-import>=0.5", "mpmath>=1.3"]
 
 [project.scripts]
 qoptct = "qoptct.qopt_core:main"
