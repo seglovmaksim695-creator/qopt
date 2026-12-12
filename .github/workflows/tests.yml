@@ -49,30 +49,6 @@ jobs:
           qoptct optimize bench_qc/tof_3.qc -o tof_3_t.qasm --mode t --clean --sel-sec 10
           qoptct prove tof_3_t.qasm bench_qc/tof_3.qc --clean   # exit code 0 = PROVED
 
-  # macOS arm64 runners are often not available ("The job was not acquired by Runner of type hosted", 15 min
-  # timeout in runs 45415021193 and 47891871178); that is a GitHub capacity problem, not a test failure, so this
-  # job must not make the whole workflow red.  Ubuntu above is the gate.
-  pytest-macos:
-    name: pytest (macos-latest, Python 3.12, informational)
-    runs-on: macos-latest
-    timeout-minutes: 30
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Build and install the wheel
-        run: |
-          python -m pip install --upgrade pip build
-          python -m build --wheel
-          python -m pip install "$(ls dist/*.whl)[test,hw]"
-      - name: Run the fast tests against the installed package
-        env:
-          OMP_NUM_THREADS: "1"
-        run: |
-          mv qoptct qoptct_src
-          pytest -q -rs -m "not slow" --durations=15 tests
-          mv qoptct_src qoptct
+# macOS is not run here: hosted macOS arm64 runners were often not available ("The job was not acquired by Runner of type
+# hosted", runs 45415021193, 47891871178, 48900652883), and a job that is never acquired makes the workflow red even with
+# continue-on-error.  The test suite is run on macOS locally before every release.
